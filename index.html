@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content =
+        localStorage.getItem('color-scheme') ?? 'light dark';
+    } catch {}
+  </script>
+  <title>KasHarian — Catat Pengeluaran Harian × Google Sheets</title>
+  <meta name="description" content="Website gratis input pengeluaran harian yang tersinkronisasi langsung dengan Google Spreadsheets melalui Google Apps Script.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f766e'/%3E%3Cpath d='M18 22h28M18 32h20M18 42h14' stroke='%23ffffff' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='46' cy='42' r='6' fill='%235eead4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Lewati ke konten utama</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="2"/>
+            <path d="M7 9h10M7 13h6M7 17h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="17" cy="15.5" r="2.5" fill="currentColor"/>
+          </svg>
+        </span>
+        <div>
+          <span class="brand-name">KasHarian</span>
+          <p class="brand-subtitle">Catat Pengeluaran Harian × Google Sheets</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span id="connection-badge" class="status-pill" data-status="local" role="status" aria-live="polite">
+          Mode Lokal
+        </span>
+        <button type="button" class="btn btn-secondary btn-sm" command="show-modal" commandfor="guide-dialog">
+          Panduan Setup
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" command="show-modal" commandfor="settings-dialog">
+          Pengaturan Sheets
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container main-layout">
+    <section class="kpi-strip" aria-label="Ringkasan pengeluaran">
+      <article class="kpi-card">
+        <span class="kpi-label">Pengeluaran Hari Ini</span>
+        <strong id="kpi-today-amount" class="kpi-value tabular-nums">Rp0</strong>
+        <p id="kpi-today-meta" class="kpi-meta">0 transaksi hari ini</p>
+        <div id="budget-progress-wrap" class="budget-progress-wrap" hidden>
+          <progress id="budget-progress" max="100" value="0"></progress>
+          <span id="budget-progress-label" class="budget-progress-label tabular-nums">0% dari anggaran harian</span>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <span class="kpi-label">Total Bulan Dipilih</span>
+        <strong id="kpi-month-amount" class="kpi-value tabular-nums">Rp0</strong>
+        <p id="kpi-month-meta" class="kpi-meta">0 transaksi • rata-rata Rp0/hari</p>
+      </article>
+
+      <article class="kpi-card">
+        <span class="kpi-label">Kategori Terbesar</span>
+        <strong id="kpi-top-category" class="kpi-value">Belum ada data</strong>
+        <p id="kpi-top-category-meta" class="kpi-meta">0% dari total bulan ini</p>
+      </article>
+    </section>
+
+    <div class="workspace-grid">
+      <section class="card form-card" aria-labelledby="form-heading">
+        <div class="card-header">
+          <h1 id="form-heading" class="card-title">Input Pengeluaran Baru</h1>
+          <p class="card-subtitle">Data tersimpan instan secara lokal atau langsung ke Google Sheets Anda.</p>
+        </div>
+
+        <form id="expense-form" aria-labelledby="form-heading" method="POST" action="#local">
+          <div class="field-row-2">
+            <div class="field">
+              <label for="input-tanggal">Tanggal <span aria-hidden="true">*</span></label>
+              <span id="hint-tanggal" class="hint">Format tanggal lokal (YYYY-MM-DD).</span>
+              <input
+                type="date"
+                id="input-tanggal"
+                name="tanggal"
+                required
+                aria-describedby="hint-tanggal"
+                data-error="err-tanggal"
+              >
+              <div id="err-tanggal" class="error-msg">
+                <span role="img" aria-label="Galat">⚠️</span> Pilih tanggal pengeluaran yang valid.
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="input-kategori">Kategori <span aria-hidden="true">*</span></label>
+              <span id="hint-kategori" class="hint">Masuk otomatis ke tab Ringkasan Sheets.</span>
+              <select
+                id="input-kategori"
+                name="kategori"
+                required
+                aria-describedby="hint-kategori"
+                data-error="err-kategori"
+              >
+                <option value="">-- Pilih kategori --</option>
+                <option value="Makan & Minum">Makan &amp; Minum</option>
+                <option value="Transportasi">Transportasi</option>
+                <option value="Belanja Harian">Belanja Harian</option>
+                <option value="Tagihan & Utilitas">Tagihan &amp; Utilitas</option>
+                <option value="Kesehatan">Kesehatan</option>
+                <option value="Hiburan">Hiburan</option>
+                <option value="Pendidikan">Pendidikan</option>
+                <option value="Lainnya">Lainnya</option>
+              </select>
+              <div id="err-kategori" class="error-msg">
+                <span role="img" aria-label="Galat">⚠️</span> Pilih salah satu kategori pengeluaran.
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="input-nominal">Nominal (Rp) <span aria-hidden="true">*</span></label>
+            <span id="hint-nominal" class="hint">Masukkan angka dalam Rupiah, mis. 25000 atau 25.000.</span>
+            <input
+              type="text"
+              id="input-nominal"
+              name="nominal"
+              inputmode="numeric"
+              enterkeyhint="next"
+              autocomplete="off"
+              required
+              pattern="^(?=.*[1-9])[0-9.\s]+$"
+              placeholder="Contoh: 25000"
+              aria-describedby="hint-nominal"
+              data-error="err-nominal"
+            >
+            <div id="err-nominal" class="error-msg">
+              <span role="img" aria-label="Galat">⚠️</span> Masukkan nominal Rupiah lebih dari 0 (hanya angka).
+            </div>
+            <div class="quick-amounts" role="group" aria-label="Tambah nominal cepat">
+              <button type="button" class="chip-btn" data-add-amount="10000">+10rb</button>
+              <button type="button" class="chip-btn" data-add-amount="20000">+20rb</button>
+              <button type="button" class="chip-btn" data-add-amount="50000">+50rb</button>
+              <button type="button" class="chip-btn" data-add-amount="100000">+100rb</button>
+              <button type="button" class="chip-btn chip-reset" data-reset-amount>Reset</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="input-deskripsi">Deskripsi Pengeluaran <span aria-hidden="true">*</span></label>
+            <span id="hint-deskripsi" class="hint">Tulis singkat untuk apa pengeluaran ini (2–120 karakter).</span>
+            <input
+              type="text"
+              id="input-deskripsi"
+              name="deskripsi"
+              required
+              minlength="2"
+              maxlength="120"
+              enterkeyhint="next"
+              autocomplete="off"
+              placeholder="Contoh: Makan siang, Isi bensin, Kopi"
+              aria-describedby="hint-deskripsi"
+              data-error="err-deskripsi"
+            >
+            <div id="err-deskripsi" class="error-msg">
+              <span role="img" aria-label="Galat">⚠️</span> Isi deskripsi minimal 2 karakter (maksimal 120 karakter).
+            </div>
+          </div>
+
+          <fieldset class="field fieldset-methods">
+            <legend>Metode Pembayaran <span aria-hidden="true">*</span></legend>
+            <div class="method-pills">
+              <div class="method-pill">
+                <input type="radio" id="metode-qris" name="metode" value="QRIS" checked class="visually-hidden">
+                <label for="metode-qris">QRIS</label>
+              </div>
+              <div class="method-pill">
+                <input type="radio" id="metode-tunai" name="metode" value="Tunai" class="visually-hidden">
+                <label for="metode-tunai">Tunai</label>
+              </div>
+              <div class="method-pill">
+                <input type="radio" id="metode-transfer" name="metode" value="Transfer Bank" class="visually-hidden">
+                <label for="metode-transfer">Transfer Bank</label>
+              </div>
+              <div class="method-pill">
+                <input type="radio" id="metode-ewallet" name="metode" value="E-Wallet" class="visually-hidden">
+                <label for="metode-ewallet">E-Wallet</label>
+              </div>
+              <div class="method-pill">
+                <input type="radio" id="metode-kartu" name="metode" value="Kartu" class="visually-hidden">
+                <label for="metode-kartu">Kartu</label>
+              </div>
+            </div>
+          </fieldset>
+
+          <div class="field">
+            <label for="input-catatan">Catatan (opsional)</label>
+            <span id="hint-catatan" class="hint">Detail toko, patungan, atau keterangan tambahan (maks. 200 karakter).</span>
+            <input
+              type="text"
+              id="input-catatan"
+              name="catatan"
+              maxlength="200"
+              enterkeyhint="done"
+              autocomplete="off"
+              placeholder="Contoh: Warung Bu Sari"
+              aria-describedby="hint-catatan"
+            >
+          </div>
+
+          <button type="submit" id="submit-expense-btn" class="btn btn-primary btn-full">
+            Simpan Pengeluaran
+          </button>
+        </form>
+      </section>
+
+      <section class="card insights-card" aria-labelledby="insights-heading">
+        <div class="card-header card-header-split">
+          <div>
+            <h2 id="insights-heading" class="card-title">Ringkasan Kategori &amp; Tren</h2>
+            <p id="insights-month-label" class="card-subtitle">Bulan aktif</p>
+          </div>
+        </div>
+
+        <div class="insights-block">
+          <h3 class="sub-heading">Proporsi per Kategori</h3>
+          <ul id="category-breakdown" class="category-list" aria-live="polite"></ul>
+        </div>
+
+        <div class="insights-block">
+          <h3 class="sub-heading">Tren 7 Hari Terakhir</h3>
+          <div id="daily-trend" class="trend-chart" aria-label="Grafik pengeluaran 7 hari terakhir"></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="card history-card" aria-labelledby="history-heading">
+      <div class="history-top">
+        <div>
+          <h2 id="history-heading" class="card-title">Riwayat Pengeluaran</h2>
+          <p id="history-summary-line" class="card-subtitle" role="status" aria-live="polite">
+            Memuat transaksi...
+          </p>
+        </div>
+
+        <div class="history-utilities">
+          <button type="button" id="btn-sync-now" class="btn btn-secondary btn-sm" hidden>
+            Sinkronkan Ulang
+          </button>
+          <button type="button" id="btn-export-csv" class="btn btn-secondary btn-sm">
+            Ekspor CSV
+          </button>
+        </div>
+      </div>
+
+      <search aria-label="Filter riwayat pengeluaran">
+        <form id="filter-form" class="filter-bar">
+          <div class="filter-field">
+            <label for="filter-month">Bulan</label>
+            <input type="month" id="filter-month" name="month">
+          </div>
+
+          <div class="filter-field">
+            <label for="filter-category">Kategori</label>
+            <select id="filter-category" name="category">
+              <option value="ALL">Semua Kategori</option>
+              <option value="Makan & Minum">Makan &amp; Minum</option>
+              <option value="Transportasi">Transportasi</option>
+              <option value="Belanja Harian">Belanja Harian</option>
+              <option value="Tagihan & Utilitas">Tagihan &amp; Utilitas</option>
+              <option value="Kesehatan">Kesehatan</option>
+              <option value="Hiburan">Hiburan</option>
+              <option value="Pendidikan">Pendidikan</option>
+              <option value="Lainnya">Lainnya</option>
+            </select>
+          </div>
+
+          <div class="filter-field">
+            <label for="filter-method">Metode</label>
+            <select id="filter-method" name="method">
+              <option value="ALL">Semua Metode</option>
+              <option value="QRIS">QRIS</option>
+              <option value="Tunai">Tunai</option>
+              <option value="Transfer Bank">Transfer Bank</option>
+              <option value="E-Wallet">E-Wallet</option>
+              <option value="Kartu">Kartu</option>
+            </select>
+          </div>
+
+          <div class="filter-field filter-search">
+            <label for="filter-query">Cari Deskripsi / Catatan</label>
+            <input
+              type="search"
+              id="filter-query"
+              name="query"
+              placeholder="Cari kata kunci..."
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            >
+          </div>
+
+          <div class="filter-field">
+            <label for="filter-sort">Urutkan</label>
+            <select id="filter-sort" name="sort">
+              <option value="newest">Terbaru</option>
+              <option value="oldest">Terlama</option>
+              <option value="highest">Nominal Terbesar</option>
+              <option value="lowest">Nominal Terkecil</option>
+            </select>
+          </div>
+        </form>
+      </search>
+
+      <div tabindex="0" role="region" aria-labelledby="history-table-caption" class="table-wrapper" id="table-region">
+        <table id="expense-table">
+          <caption id="history-table-caption" class="visually-hidden">
+            Daftar transaksi pengeluaran harian
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Tanggal</th>
+              <th scope="col">Deskripsi &amp; Catatan</th>
+              <th scope="col">Kategori</th>
+              <th scope="col">Metode</th>
+              <th scope="col" class="col-amount">Nominal</th>
+              <th scope="col" class="col-actions">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="expense-tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="empty-state" class="empty-state" hidden>
+        <p id="empty-state-message" class="empty-state-title">Belum ada pengeluaran pada filter ini.</p>
+        <p class="empty-state-desc">Tambahkan transaksi di formulir di atas, atau coba data contoh di Mode Lokal.</p>
+        <button type="button" id="btn-seed-demo" class="btn btn-secondary btn-sm">
+          Isi 5 Data Contoh (Lokal)
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal Pengaturan Google Sheets & Tema -->
+  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
+    <div class="dialog-header">
+      <h1 id="settings-title" class="dialog-title">Pengaturan Google Sheets &amp; Tampilan</h1>
+      <button type="button" class="btn-icon" command="close" commandfor="settings-dialog" aria-label="Tutup pengaturan">
+        ✕
+      </button>
+    </div>
+
+    <form id="settings-form" method="POST" action="#settings" class="dialog-body">
+      <div class="field">
+        <label for="setting-url">URL Web App Google Apps Script</label>
+        <span id="hint-setting-url" class="hint">Harus diawali https://script.google.com/macros/s/.../exec (kosongkan untuk Mode Lokal).</span>
+        <input
+          type="url"
+          id="setting-url"
+          name="webAppUrl"
+          placeholder="https://script.google.com/macros/s/.../exec"
+          pattern="https://script\.google\.com/.*"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          autocomplete="url"
+          aria-describedby="hint-setting-url"
+          data-error="err-setting-url"
+        >
+        <div id="err-setting-url" class="error-msg">
+          <span role="img" aria-label="Galat">⚠️</span> Masukkan URL Web App Google Apps Script yang valid (https://script.google.com/...).
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="setting-token">Token Rahasia (API Token)</label>
+        <span id="hint-setting-token" class="hint">Harus sama dengan DEFAULT_TOKEN atau Script Property API_TOKEN di Code.gs.</span>
+        <div class="password-wrap">
+          <input
+            type="password"
+            id="setting-token"
+            name="token"
+            placeholder="Masukkan token rahasia Anda"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-describedby="hint-setting-token"
+          >
+          <button
+            type="button"
+            id="toggle-token-btn"
+            class="btn-token-toggle"
+            aria-pressed="false"
+            aria-label="Tampilkan token"
+            aria-describedby="toggle-token-warning"
+          >
+            Lihat
+          </button>
+          <span id="toggle-token-warning" class="visually-hidden">
+            Peringatan: tindakan ini akan menampilkan token rahasia di layar.
+          </span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="setting-budget">Target Anggaran Harian (Rp, opsional)</label>
+        <span id="hint-setting-budget" class="hint">Kosongkan atau isi 0 untuk menonaktifkan indikator batas harian.</span>
+        <input
+          type="text"
+          id="setting-budget"
+          name="dailyBudget"
+          inputmode="numeric"
+          autocomplete="off"
+          pattern="^[0-9.\s]*$"
+          placeholder="Contoh: 150000"
+          aria-describedby="hint-setting-budget"
+          data-error="err-setting-budget"
+        >
+        <div id="err-setting-budget" class="error-msg">
+          <span role="img" aria-label="Galat">⚠️</span> Masukkan angka anggaran yang valid atau kosongkan.
+        </div>
+      </div>
+
+      <fieldset class="field fieldset-theme">
+        <legend>Tema Tampilan</legend>
+        <div class="theme-options">
+          <label class="theme-option">
+            <input type="radio" name="themeMode" value="system" checked>
+            <span id="theme-system-label">Sistem (saat ini Terang)</span>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="themeMode" value="light">
+            <span>Terang</span>
+          </label>
+          <label class="theme-option">
+            <input type="radio" name="themeMode" value="dark">
+            <span>Gelap</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div id="settings-status" class="dialog-status" role="status" aria-live="polite" hidden></div>
+
+      <div class="dialog-actions dialog-actions-wrap">
+        <button type="button" id="btn-test-connection" class="btn btn-secondary">
+          Uji Koneksi
+        </button>
+        <button type="button" id="btn-push-local" class="btn btn-secondary" hidden>
+          Migrasi Data Lokal ke Sheets
+        </button>
+        <button type="button" id="btn-disconnect-sheets" class="btn btn-ghost" hidden>
+          Putuskan ke Mode Lokal
+        </button>
+        <button type="submit" id="btn-save-settings" class="btn btn-primary">
+          Simpan Pengaturan
+        </button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal Edit Pengeluaran -->
+  <dialog id="edit-dialog" closedby="closerequest" aria-labelledby="edit-title">
+    <div class="dialog-header">
+      <h1 id="edit-title" class="dialog-title">Edit Pengeluaran</h1>
+      <button type="button" class="btn-icon" command="close" commandfor="edit-dialog" aria-label="Tutup dialog edit">
+        ✕
+      </button>
+    </div>
+
+    <form id="edit-form" method="POST" action="#edit" class="dialog-body">
+      <input type="hidden" id="edit-id" name="id">
+
+      <div class="field-row-2">
+        <div class="field">
+          <label for="edit-tanggal">Tanggal <span aria-hidden="true">*</span></label>
+          <span id="hint-edit-tanggal" class="hint">Format tanggal lokal (YYYY-MM-DD).</span>
+          <input
+            type="date"
+            id="edit-tanggal"
+            name="tanggal"
+            required
+            autofocus
+            aria-describedby="hint-edit-tanggal"
+            data-error="err-edit-tanggal"
+          >
+          <div id="err-edit-tanggal" class="error-msg">
+            <span role="img" aria-label="Galat">⚠️</span> Pilih tanggal pengeluaran yang valid.
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="edit-kategori">Kategori <span aria-hidden="true">*</span></label>
+          <span id="hint-edit-kategori" class="hint">Pilih kategori transaksi.</span>
+          <select
+            id="edit-kategori"
+            name="kategori"
+            required
+            aria-describedby="hint-edit-kategori"
+            data-error="err-edit-kategori"
+          >
+            <option value="">-- Pilih kategori --</option>
+            <option value="Makan & Minum">Makan &amp; Minum</option>
+            <option value="Transportasi">Transportasi</option>
+            <option value="Belanja Harian">Belanja Harian</option>
+            <option value="Tagihan & Utilitas">Tagihan &amp; Utilitas</option>
+            <option value="Kesehatan">Kesehatan</option>
+            <option value="Hiburan">Hiburan</option>
+            <option value="Pendidikan">Pendidikan</option>
+            <option value="Lainnya">Lainnya</option>
+          </select>
+          <div id="err-edit-kategori" class="error-msg">
+            <span role="img" aria-label="Galat">⚠️</span> Pilih salah satu kategori pengeluaran.
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="edit-nominal">Nominal (Rp) <span aria-hidden="true">*</span></label>
+        <span id="hint-edit-nominal" class="hint">Masukkan nominal Rupiah lebih dari 0.</span>
+        <input
+          type="text"
+          id="edit-nominal"
+          name="nominal"
+          inputmode="numeric"
+          autocomplete="off"
+          required
+          pattern="^(?=.*[1-9])[0-9.\s]+$"
+          aria-describedby="hint-edit-nominal"
+          data-error="err-edit-nominal"
+        >
+        <div id="err-edit-nominal" class="error-msg">
+          <span role="img" aria-label="Galat">⚠️</span> Masukkan nominal Rupiah lebih dari 0 (hanya angka).
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="edit-deskripsi">Deskripsi <span aria-hidden="true">*</span></label>
+        <span id="hint-edit-deskripsi" class="hint">Minimal 2 karakter, maksimal 120 karakter.</span>
+        <input
+          type="text"
+          id="edit-deskripsi"
+          name="deskripsi"
+          required
+          minlength="2"
+          maxlength="120"
+          aria-describedby="hint-edit-deskripsi"
+          data-error="err-edit-deskripsi"
+        >
+        <div id="err-edit-deskripsi" class="error-msg">
+          <span role="img" aria-label="Galat">⚠️</span> Isi deskripsi minimal 2 karakter (maksimal 120 karakter).
+        </div>
+      </div>
+
+      <fieldset class="field fieldset-methods">
+        <legend>Metode Pembayaran <span aria-hidden="true">*</span></legend>
+        <div class="method-pills">
+          <div class="method-pill">
+            <input type="radio" id="edit-metode-qris" name="metode" value="QRIS" class="visually-hidden">
+            <label for="edit-metode-qris">QRIS</label>
+          </div>
+          <div class="method-pill">
+            <input type="radio" id="edit-metode-tunai" name="metode" value="Tunai" class="visually-hidden">
+            <label for="edit-metode-tunai">Tunai</label>
+          </div>
+          <div class="method-pill">
+            <input type="radio" id="edit-metode-transfer" name="metode" value="Transfer Bank" class="visually-hidden">
+            <label for="edit-metode-transfer">Transfer Bank</label>
+          </div>
+          <div class="method-pill">
+            <input type="radio" id="edit-metode-ewallet" name="metode" value="E-Wallet" class="visually-hidden">
+            <label for="edit-metode-ewallet">E-Wallet</label>
+          </div>
+          <div class="method-pill">
+            <input type="radio" id="edit-metode-kartu" name="metode" value="Kartu" class="visually-hidden">
+            <label for="edit-metode-kartu">Kartu</label>
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="field">
+        <label for="edit-catatan">Catatan (opsional)</label>
+        <span id="hint-edit-catatan" class="hint">Keterangan tambahan transaksi.</span>
+        <input
+          type="text"
+          id="edit-catatan"
+          name="catatan"
+          maxlength="200"
+          aria-describedby="hint-edit-catatan"
+        >
+      </div>
+
+      <div id="edit-status" class="dialog-status" role="status" aria-live="polite" hidden></div>
+
+      <div class="dialog-actions">
+        <button type="button" command="close" commandfor="edit-dialog" class="btn btn-secondary">
+          Batal
+        </button>
+        <button type="submit" id="btn-save-edit" class="btn btn-primary">
+          Simpan Perubahan
+        </button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal Konfirmasi Hapus -->
+  <dialog id="delete-dialog" closedby="closerequest" aria-labelledby="delete-title">
+    <div class="dialog-header">
+      <h1 id="delete-title" class="dialog-title">Hapus Pengeluaran Ini?</h1>
+    </div>
+    <div class="dialog-body">
+      <p id="delete-summary" class="delete-summary">Transaksi yang dihapus tidak dapat dikembalikan.</p>
+      <form method="dialog" class="dialog-actions">
+        <button type="submit" value="cancel" autofocus class="btn btn-secondary">Batal</button>
+        <button type="submit" value="delete" class="btn btn-danger">Hapus Pengeluaran</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Modal Panduan Setup & Hosting Gratis -->
+  <dialog id="guide-dialog" closedby="any" aria-labelledby="guide-title">
+    <div class="dialog-header">
+      <h1 id="guide-title" class="dialog-title">Panduan Konek Google Sheets &amp; Hosting Gratis</h1>
+      <button type="button" class="btn-icon" command="close" commandfor="guide-dialog" aria-label="Tutup panduan">
+        ✕
+      </button>
+    </div>
+
+    <div class="dialog-body guide-content">
+      <section class="guide-section">
+        <h2>1. Hubungkan ke Google Spreadsheets (Rp 0)</h2>
+        <ol class="guide-steps">
+          <li>Buat Google Spreadsheet baru di Google Drive Anda.</li>
+          <li>Buka menu <strong>Extensions → Apps Script</strong>.</li>
+          <li>Hapus isi bawaan lalu tempel seluruh kode <code>apps-script/Code.gs</code>, dan ubah <code>DEFAULT_TOKEN</code> menjadi PIN/token rahasia Anda.</li>
+          <li>Pilih fungsi <strong>setupSpreadsheet</strong> lalu klik <strong>Run</strong> (izinkan akses saat popup muncul).</li>
+          <li>Klik <strong>Deploy → New deployment → Web app</strong>: atur <em>Execute as</em> = <strong>Me</strong> dan <em>Who has access</em> = <strong>Anyone</strong>.</li>
+          <li>Salin URL Web App yang berakhir <code>/exec</code>, lalu tempel di menu <strong>Pengaturan Sheets</strong> pada website ini.</li>
+        </ol>
+
+        <div class="guide-copy-row">
+          <button type="button" id="btn-copy-gas" class="btn btn-primary btn-sm">
+            Salin Kode Code.gs
+          </button>
+          <span id="guide-copy-status" role="status" aria-live="polite" class="inline-status"></span>
+        </div>
+      </section>
+
+      <section class="guide-section">
+        <h2>2. Pilihan Hosting Gratis Permanen</h2>
+        <div class="hosting-grid">
+          <div class="hosting-card">
+            <h3>GitHub Pages</h3>
+            <p>Unggah folder proyek ini ke repositori GitHub, aktifkan Pages di <em>Settings → Pages</em>. File <code>.nojekyll</code> sudah disiapkan.</p>
+          </div>
+          <div class="hosting-card">
+            <h3>Cloudflare Pages</h3>
+            <p>Hubungkan repo GitHub atau unggah folder langsung (<em>Direct Upload</em>) dengan bandwidth tanpa batas dan HTTPS gratis.</p>
+          </div>
+          <div class="hosting-card">
+            <h3>Netlify Drop</h3>
+            <p>Seret folder proyek ke <em>app.netlify.com/drop</em> untuk langsung online dalam hitungan detik tanpa perlu setup Git.</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="dialog-actions">
+        <button type="button" command="close" commandfor="guide-dialog" class="btn btn-secondary">
+          Tutup Panduan
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Toast Region & Live Announcements -->
+  <div id="toast-region" role="region" aria-label="Notifikasi" class="toast-region"></div>
+  <p class="visually-hidden">Pengumuman status aplikasi</p>
+  <div id="aria-notify-fallback" aria-live="polite" class="visually-hidden"></div>
+</body>
+</html>
