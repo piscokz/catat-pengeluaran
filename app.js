@@ -78,8 +78,56 @@ async function loadConditionalFeatures() {
     );
   }
 
+  if (!Object.hasOwn(HTMLElement.prototype, 'focusGroup')) {
+    tasks.push(
+      import('https://esm.sh/@microsoft/focusgroup-polyfill')
+        .then((mod) => {
+          if (typeof mod?.polyfill === 'function') {
+            mod.polyfill();
+          } else {
+            attachManualTabKeyFallback();
+          }
+        })
+        .catch(() => {
+          attachManualTabKeyFallback();
+        }),
+    );
+  }
+
   await Promise.allSettled(tasks);
   installClosedByFallback();
+}
+
+function attachManualTabKeyFallback() {
+  const tablist = document.querySelector('.tablist');
+  if (!tablist) return;
+  tablist.setAttribute('role', 'tablist');
+  const tabs = [...tablist.querySelectorAll('.tab-btn')];
+  tabs.forEach((tab) => {
+    tab.setAttribute('role', 'tab');
+    const isSelected = tab.getAttribute('aria-selected') === 'true';
+    tab.tabIndex = isSelected ? 0 : -1;
+  });
+
+  tablist.addEventListener('keydown', (event) => {
+    const current = event.target.closest('.tab-btn');
+    if (!current) return;
+    const idx = tabs.indexOf(current);
+    if (idx === -1) return;
+
+    let nextIdx = null;
+    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = tabs.length - 1;
+    else return;
+
+    event.preventDefault();
+    tabs.forEach((t, i) => {
+      t.tabIndex = i === nextIdx ? 0 : -1;
+    });
+    tabs[nextIdx].focus();
+  });
 }
 
 function attachManualInvokerFallback() {
@@ -490,6 +538,8 @@ function attachNominalValidation(inputEl, { allowEmpty = false } = {}) {
 
 function setupThemeController() {
   const meta = document.querySelector('meta[name="color-scheme"]');
+  const themeLightMeta = document.querySelector('meta[name="theme-color"][media*="light"]');
+  const themeDarkMeta = document.querySelector('meta[name="theme-color"][media*="dark"]');
   const systemLabel = document.getElementById('theme-system-label');
   const radios = document.querySelectorAll('input[name="themeMode"]');
   const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -507,7 +557,20 @@ function setupThemeController() {
     const metaValue = mode === 'system' ? 'light dark' : mode;
     if (meta) meta.content = metaValue;
 
-    const currentSystemText = darkQuery.matches ? 'Gelap' : 'Terang';
+    if (themeLightMeta && themeDarkMeta) {
+      if (mode === 'dark') {
+        themeLightMeta.content = '#000000';
+        themeDarkMeta.content = '#000000';
+      } else if (mode === 'light') {
+        themeLightMeta.content = '#faf7fb';
+        themeDarkMeta.content = '#faf7fb';
+      } else {
+        themeLightMeta.content = '#faf7fb';
+        themeDarkMeta.content = '#000000';
+      }
+    }
+
+    const currentSystemText = darkQuery.matches ? 'Hitam AMOLED' : 'Pastel Terang';
     if (systemLabel) {
       systemLabel.textContent = `Sistem (saat ini ${currentSystemText})`;
     }
@@ -748,14 +811,49 @@ async function parseGasResponse(response) {
   return data;
 }
 
+function normalizeWebAppUrl(rawUrl) {
+  const cleaned = String(rawUrl || '').trim().replace(/\/macros\/u\/\d+\/s\//, '/macros/s/');
+  if (!cleaned) {
+    throw new Error('URL Web App Google Apps Script wajib diisi.');
+  }
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch (err) {
+    throw new Error('URL Web App tidak valid.', { cause: err });
+  }
+  if (parsed.hostname !== 'script.google.com') {
+    throw new Error('URL harus berasal dari domain script.google.com.');
+  }
+  if (parsed.pathname.endsWith('/dev')) {
+    throw new Error(
+      'URL masih berakhiran /dev (Test deployment). Gunakan URL Web App berakhiran /exec dari Deploy → Manage deployments.',
+    );
+  }
+  return parsed.toString();
+}
+
+function formatFetchNetworkError(err) {
+  if (err instanceof DOMException && err.name === 'TimeoutError') {
+    return new Error('Koneksi ke Google Sheets habis waktu (timeout 15 detik).', { cause: err });
+  }
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return new Error('Permintaan ke Google Sheets dibatalkan.', { cause: err });
+  }
+  const msg = String(err?.message || '');
+  if (err instanceof TypeError || /failed to fetch|load failed|networkerror/i.test(msg)) {
+    return new Error(
+      'Gagal terhubung ke Apps Script (CORS/Jaringan). Pastikan URL berakhiran /exec, Deploy diatur "Who has access = Anyone", dan sudah New version jika kode diubah.',
+      { cause: err },
+    );
+  }
+  return new Error(msg || 'Gagal menghubungi URL Web App Google Sheets.', { cause: err });
+}
+
 const SheetsClient = {
   async requestGet(webAppUrl, token, action, extraParams = {}) {
-    let endpoint;
-    try {
-      endpoint = new URL(webAppUrl);
-    } catch (err) {
-      throw new Error('URL Web App tidak valid.', { cause: err });
-    }
+    const normalized = normalizeWebAppUrl(webAppUrl);
+    const endpoint = new URL(normalized);
     endpoint.searchParams.set('action', action);
     if (token) endpoint.searchParams.set('token', token);
     for (const [key, val] of Object.entries(extraParams)) {
@@ -772,19 +870,14 @@ const SheetsClient = {
       });
       return await parseGasResponse(response);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'TimeoutError') {
-        throw new Error('Koneksi ke Google Sheets habis waktu (timeout 15 detik).', { cause: err });
-      }
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new Error('Permintaan ke Google Sheets dibatalkan.', { cause: err });
-      }
-      throw new Error(err.message || 'Gagal menghubungi URL Web App Google Sheets.', { cause: err });
+      throw formatFetchNetworkError(err);
     }
   },
 
   async requestPost(webAppUrl, payload) {
+    const normalized = normalizeWebAppUrl(webAppUrl);
     try {
-      const response = await fetch(webAppUrl, {
+      const response = await fetch(normalized, {
         method: 'POST',
         redirect: 'follow',
         // text/plain menghindari CORS preflight OPTIONS yang tidak ditangani Apps Script
@@ -794,13 +887,7 @@ const SheetsClient = {
       });
       return await parseGasResponse(response);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'TimeoutError') {
-        throw new Error('Penyimpanan ke Google Sheets habis waktu (timeout 15 detik).', { cause: err });
-      }
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new Error('Permintaan simpan dibatalkan.', { cause: err });
-      }
-      throw new Error(err.message || 'Gagal mengirim data ke Google Sheets.', { cause: err });
+      throw formatFetchNetworkError(err);
     }
   },
 
@@ -871,16 +958,49 @@ function getFilteredItems() {
   });
 }
 
+function getCategoryIndex(category) {
+  const idx = CATEGORIES.indexOf(category);
+  return idx >= 0 ? idx : CATEGORIES.length - 1;
+}
+
 function renderDashboard() {
   const todayIso = DateCal.todayIso();
-  const activeMonth = state.filters.month || DateCal.currentYearMonth();
+  const currentYm = DateCal.currentYearMonth();
+  const activeMonth = state.filters.month || currentYm;
 
-  // KPI 1: Hari Ini
+  const thisMonthBtn = document.getElementById('btn-this-month');
+  if (thisMonthBtn) {
+    thisMonthBtn.hidden = activeMonth === currentYm;
+  }
+
+  // Ringkasan Hari Ini (Bagian 1 Input Cepat & Bagian 2 KPI 1)
   const todayItems = state.items.filter((item) => item.tanggal === todayIso);
   const todayTotal = todayItems.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
+
+  const quickTodayTotal = document.getElementById('quick-today-total');
+  const quickTodayCount = document.getElementById('quick-today-count');
+  if (quickTodayTotal) quickTodayTotal.textContent = formatRupiah(todayTotal);
+  if (quickTodayCount) quickTodayCount.textContent = `${todayItems.length} transaksi`;
+
+  // Strip Catatan Terakhir di Bagian 1
+  const lastStrip = document.getElementById('last-entry-strip');
+  const lastText = document.getElementById('last-entry-text');
+  if (lastStrip && lastText) {
+    const newestItem = state.items.toSorted((a, b) => {
+      const cmp = DateCal.compareIsoDesc(a.tanggal, b.tanggal);
+      return cmp !== 0 ? cmp : (b.createdAt || '').localeCompare(a.createdAt || '');
+    })[0];
+    if (newestItem) {
+      lastStrip.hidden = false;
+      lastText.textContent = `${newestItem.deskripsi} • ${formatRupiah(newestItem.nominal)} (${newestItem.kategori}, ${DateCal.formatDisplayDate(newestItem.tanggal)})`;
+    } else {
+      lastStrip.hidden = true;
+    }
+  }
+
   document.getElementById('kpi-today-amount').textContent = formatRupiah(todayTotal);
   document.getElementById('kpi-today-meta').textContent =
-    `${todayItems.length} transaksi hari ini (${DateCal.formatDisplayDate(todayIso)})`;
+    `${todayItems.length} transaksi (${DateCal.formatDisplayDate(todayIso)})`;
 
   const budgetWrap = document.getElementById('budget-progress-wrap');
   const budgetBar = document.getElementById('budget-progress');
@@ -898,10 +1018,9 @@ function renderDashboard() {
     budgetWrap.hidden = true;
   }
 
-  // KPI 2 & 3: Bulan Aktif
+  // KPI 2 & 3 & 4: Bulan Aktif
   const monthItems = state.items.filter((item) => String(item.tanggal || '').startsWith(activeMonth));
   const monthTotal = monthItems.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
-  const currentYm = DateCal.currentYearMonth();
   const elapsedDays = activeMonth === currentYm
     ? Number(todayIso.slice(8, 10)) || 1
     : DateCal.daysInMonth(activeMonth);
@@ -932,6 +1051,20 @@ function renderDashboard() {
   } else {
     document.getElementById('kpi-top-category').textContent = 'Belum ada data';
     document.getElementById('kpi-top-category-meta').textContent = '0% dari total bulan ini';
+  }
+
+  // KPI 4: Transaksi Terbesar Bulan Ini
+  const maxTx = monthItems.toSorted((a, b) => (Number(b.nominal) || 0) - (Number(a.nominal) || 0))[0];
+  const maxTxEl = document.getElementById('kpi-max-tx');
+  const maxTxMetaEl = document.getElementById('kpi-max-tx-meta');
+  if (maxTxEl && maxTxMetaEl) {
+    if (maxTx) {
+      maxTxEl.textContent = formatRupiah(maxTx.nominal);
+      maxTxMetaEl.textContent = `${maxTx.deskripsi} • ${DateCal.formatDisplayDate(maxTx.tanggal)}`;
+    } else {
+      maxTxEl.textContent = formatRupiah(0);
+      maxTxMetaEl.textContent = 'Belum ada transaksi bulan ini';
+    }
   }
 
   renderCategoryBreakdown(categoryStats, monthTotal);
@@ -971,6 +1104,7 @@ function renderCategoryBreakdown(categoryStats, monthTotal) {
     track.className = 'category-track';
     const fill = document.createElement('div');
     fill.className = 'category-fill';
+    fill.dataset.catIndex = String(getCategoryIndex(stat.category));
     fill.style.inlineSize = `${pct}%`;
     track.append(fill);
 
@@ -1071,6 +1205,7 @@ function renderHistoryTable() {
     const tdCat = document.createElement('td');
     const catBadge = document.createElement('span');
     catBadge.className = 'badge-tag';
+    catBadge.dataset.catIndex = String(getCategoryIndex(item.kategori));
     catBadge.textContent = item.kategori;
     tdCat.append(catBadge);
 
@@ -1468,7 +1603,7 @@ function setupDialogs(syncAria) {
       return;
     }
 
-    const webAppUrl = urlInput.value.trim();
+    let webAppUrl = urlInput.value.trim();
     const token = tokenInput.value.trim();
     const rawBudget = budgetInput.value.trim();
     const dailyBudget = rawBudget ? (parseNominalInput(rawBudget) || 0) : 0;
@@ -1479,6 +1614,7 @@ function setupDialogs(syncAria) {
     if (webAppUrl) {
       setDialogStatus(statusEl, 'info', 'Memverifikasi koneksi Google Sheets...');
       try {
+        webAppUrl = normalizeWebAppUrl(webAppUrl);
         await SheetsClient.ping(webAppUrl, token);
       } catch (err) {
         setDialogStatus(statusEl, 'error', err.message || 'URL atau token tidak valid.');
@@ -1751,6 +1887,13 @@ function setupFiltersAndUtilities() {
     renderDashboard();
   });
 
+  document.getElementById('btn-this-month')?.addEventListener('click', () => {
+    const current = DateCal.currentYearMonth();
+    state.filters.month = current;
+    monthInput.value = current;
+    renderDashboard();
+  });
+
   catSelect.addEventListener('change', () => {
     state.filters.category = catSelect.value;
     renderHistoryTable();
@@ -1780,7 +1923,96 @@ function setupFiltersAndUtilities() {
 }
 
 /* ==========================================================================
-   13. Bootstrapping
+   13. Pengelola 2 Tab Utama (Input Cepat vs Statistik & Data)
+   ========================================================================== */
+
+function setupTabs() {
+  const tablist = document.querySelector('.tablist');
+  const tabs = [...document.querySelectorAll('.tablist .tab-btn')];
+  const panels = [...document.querySelectorAll('.tab-panel')];
+  if (!tablist || tabs.length === 0) return;
+
+  const activateTab = (tabId, { focus = false, updateHash = true } = {}) => {
+    const selectedTab = tabs.find((t) => t.id === tabId) || tabs[0];
+    const targetPanelId = selectedTab.dataset.panel;
+
+    for (const tab of tabs) {
+      const isSelected = tab === selectedTab;
+      tab.setAttribute('aria-selected', String(isSelected));
+      tab.toggleAttribute('focusgroupstart', isSelected);
+      if (tab.hasAttribute('tabindex')) {
+        tab.tabIndex = isSelected ? 0 : -1;
+      }
+    }
+
+    for (const panel of panels) {
+      const isTarget = panel.id === targetPanelId;
+      if (isTarget) {
+        panel.hidden = false;
+      } else {
+        panel.hidden = 'until-found';
+      }
+    }
+
+    try {
+      selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+    } catch {
+      selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
+    if (updateHash) {
+      const nextHash = selectedTab.id === 'tab-stats' ? '#statistik' : '#input';
+      if (window.location.hash !== nextHash) {
+        history.replaceState(null, '', nextHash);
+      }
+    }
+
+    if (focus) {
+      selectedTab.focus();
+    }
+  };
+
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      activateTab(tab.id, { focus: false });
+    });
+
+    // Selection follows focus untuk navigasi panah keyboard
+    tab.addEventListener('focus', () => {
+      if (tab.getAttribute('aria-selected') !== 'true') {
+        activateTab(tab.id, { focus: false });
+      }
+    });
+  });
+
+  // Sinkronisasi otomatis saat Ctrl+F find-in-page mencocokkan konten tersembunyi
+  panels.forEach((panel) => {
+    panel.addEventListener('beforematch', () => {
+      const ownerTab = tabs.find((t) => t.dataset.panel === panel.id);
+      if (ownerTab) {
+        activateTab(ownerTab.id, { focus: false });
+      }
+    });
+  });
+
+  const openStatsFromButton = () => {
+    activateTab('tab-stats', { focus: false });
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
+
+  document.getElementById('btn-go-stats')?.addEventListener('click', openStatsFromButton);
+  document.getElementById('btn-last-open-stats')?.addEventListener('click', openStatsFromButton);
+
+  if (window.location.hash === '#statistik') {
+    activateTab('tab-stats', { focus: false, updateHash: false });
+  } else {
+    activateTab('tab-input', { focus: false, updateHash: false });
+  }
+}
+
+/* ==========================================================================
+   14. Bootstrapping
    ========================================================================== */
 
 async function init() {
@@ -1788,6 +2020,7 @@ async function init() {
 
   state.config = loadLocalConfig();
   setupThemeController();
+  setupTabs();
   const { syncAria } = setupFormValidationAndAria();
   setupMainForm(syncAria);
   setupFiltersAndUtilities();

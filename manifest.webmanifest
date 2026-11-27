@@ -1,10 +1,10 @@
 {
   "name": "KasHarian — Catat Pengeluaran Harian",
   "short_name": "KasHarian",
-  "description": "Aplikasi input pengeluaran harian ringan yang terhubung gratis ke Google Spreadsheets.",
+  "description": "Aplikasi input pengeluaran harian 2 bagian yang ringan, bertema pastel & AMOLED, dan terhubung gratis ke Google Spreadsheets.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f6f7f5",
-  "theme_color": "#0f766e",
+  "background_color": "#faf7fb",
+  "theme_color": "#c4b5fd",
   "lang": "id"
 }
