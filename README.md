@@ -1,14 +1,14 @@
-# KasHarian — Website Input Pengeluaran Harian × Google Spreadsheets
+# KasHarian — Dashboard Pengeluaran Interaktif × Google Spreadsheets
 
 🌐 **Tautan Live (GitHub Pages)**: https://piscokz.github.io/catat-pengeluaran/
 
-Aplikasi web statis ringan (**Rp 0 selamanya**, tanpa *build step*, tanpa server berbayar) untuk mencatat pengeluaran harian dari HP maupun desktop dan menyimpannya langsung ke **Google Spreadsheets** milik Anda sendiri.
+Dashboard web statis ringan (**Rp 0 selamanya**, tanpa *build step*, tanpa server berbayar) bertema **warna pastel** dan **responsif mobile** untuk memantau pengeluaran **Bulan Ini** maupun **Keseluruhan** secara interaktif dari data **Google Spreadsheets** & **Auto-QRIS Android** Anda.
 
 ## Arsitektur Sistem
 
 ```
-[ Browser Statis (GitHub Pages / Cloudflare Pages / Netlify Drop) ]
-        │  HTTPS GET (ping / list) & POST (create / bulk_create / update / delete)
+[ Dashboard Web Statis (GitHub Pages / Cloudflare Pages / Netlify Drop) ]
+        │  HTTPS GET (ping / list) & POST (update / delete / bulk_create)
         ▼
 [ Google Apps Script Web App (apps-script/Code.gs v1.2.0) ] ◄── HTTPS POST (ingest_notification)
         │                                                         [ HP Android: MacroDroid / Tasker ]
@@ -19,17 +19,17 @@ Aplikasi web statis ringan (**Rp 0 selamanya**, tanpa *build step*, tanpa server
    └── Sheet "Log_Notifikasi" (Otomatis terbentuk untuk debug notifikasi masuk)
 ```
 
-- **Mode Lokal (Langsung Pakai)**: Sebelum disambungkan ke Google Sheets, aplikasi sudah berfungsi penuh menyimpan data di `localStorage` browser Anda (tersedia fitur isi data contoh & ekspor CSV).
-- **Mode Google Sheets**: Setelah URL Web App Apps Script dimasukkan di menu **Pengaturan**, seluruh tambah/edit/hapus transaksi langsung tersimpan ke Google Spreadsheet Anda, termasuk tombol migrasi data lokal ke Sheets.
+- **Dashboard Interaktif (`Bulan Ini` & `Keseluruhan`)**: Ringkasan hero + perbandingan bulan sebelumnya, 4 kartu KPI pastel interaktif, grafik donat kategori SVG yang bisa diklik untuk *cross-filter*, grafik tren harian/7-hari/bulanan yang dapat diketuk, proporsi metode pembayaran, merchant teratas, serta riwayat transaksi responsif (tabel di desktop & kartu rapi di mobile).
+- **Mode Lokal & Google Sheets**: Sebelum disambungkan ke Google Sheets, tersedia data contoh 3 bulan di `localStorage` untuk mencoba seluruh fitur dashboard. Setelah URL Web App & Token dimasukkan di **Pengaturan**, dashboard langsung menyinkronkan data real-time dari Google Spreadsheet Anda.
 - **Auto-Catat QRIS Android (Opsi 2)**: Setiap notifikasi pembayaran QRIS & merchant/app keluar yang masuk di HP Android (GoPay, OVO, DANA, ShopeePay, myBCA, Livin' by Mandiri, BRImo, SeaBank, Bank Jago, blu, wondr, dll.) otomatis dikirim ke [`apps-script/Code.gs`](apps-script/Code.gs), diparsing nominal & merchant-nya, ditebak kategorinya, dicek anti-duplikat (termasuk lintas aplikasi), lalu dicatat ke sheet `Pengeluaran`.
 
 ---
 
 ## Struktur File
 
-- `index.html` — Antarmuka utama, formulir input pengeluaran, ringkasan KPI, tabel riwayat, dialog pengaturan, serta panduan + simulator parser notifikasi QRIS.
-- `styles.css` — Gaya adaptif tema Terang/Gelap (`light-dark()`), tabel responsif berbasis `@container` query, dan modal top-layer native.
-- `app.js` — Logika kalender lokal (`Temporal` API + fallback), validasi interaktif, sinkronisasi `aria-invalid`, manajemen tema 3-status, ekspor CSV UTF-8 BOM, simulator notifikasi QRIS, auto-sync saat kembali ke tab, dan klien HTTP Google Apps Script.
+- `index.html` — Antarmuka dashboard interaktif (`Bulan Ini` & `Keseluruhan`), grafik donat & tren, riwayat transaksi responsif, serta modal pengaturan, edit/hapus, dan panduan Auto-QRIS.
+- `styles.css` — Sistem desain warna pastel responsif mobile-first dengan kartu KPI pastel, mode gelap lembut opsional, dan tampilan kartu transaksi mobile berbasis `@container` query.
+- `app.js` — Logika kalender lokal (`Temporal` API + fallback), visualisasi interaktif SVG/HTML dengan *cross-filtering*, manajemen tema pastel, ekspor CSV UTF-8 BOM, simulator notifikasi QRIS, auto-sync saat kembali ke tab, dan klien HTTP Google Apps Script.
 - `apps-script/Code.gs` — Backend Google Apps Script lengkap dengan kunci konkurensi (`LockService`), validasi tipe data, perlindungan *Formula Injection*, parser notifikasi QRIS (`ingest_notification`), filter pindah saldo/self-transfer, deduplikasi lintas aplikasi, pencatat `Log_Notifikasi`, dan pembentuk otomatis sheet `Pengeluaran` & `Ringkasan`.
 - `manifest.webmanifest` & `.nojekyll` — Konfigurasi PWA ringan dan dukungan deploy langsung di GitHub Pages.
 

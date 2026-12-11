@@ -1,11 +1,11 @@
 /**
- * KasHarian — Aplikasi Input Pengeluaran Harian × Google Spreadsheets
+ * KasHarian — Dashboard Pengeluaran Interaktif × Google Spreadsheets
  * Vanilla ES Module tanpa build step.
  */
 
 const STORAGE_CONFIG_KEY = 'kasharian_config_v1';
 const STORAGE_DATA_KEY = 'kasharian_local_expenses_v1';
-const THEME_STORAGE_KEY = 'color-scheme';
+const THEME_STORAGE_KEY = 'kasharian_theme_v2';
 const REQUEST_TIMEOUT_MS = 15_000;
 
 const DEFAULT_CONFIG = Object.freeze({
@@ -25,9 +25,21 @@ const CATEGORIES = [
   'Lainnya',
 ];
 
+const PAYMENT_METHODS = [
+  'QRIS',
+  'E-Wallet',
+  'Transfer Bank',
+  'Tunai',
+  'Kartu',
+];
+
 const state = {
   config: structuredClone(DEFAULT_CONFIG),
   items: [],
+  scope: 'month', // 'month' | 'all'
+  trendMode: 'daily', // 'daily' | '7days' (khusus scope 'month')
+  selectedDate: '', // YYYY-MM-DD saat user mengklik batang harian
+  selectedTrendMonth: '', // YYYY-MM saat user mengklik batang bulanan di scope 'all'
   filters: {
     month: '',
     category: 'ALL',
@@ -35,6 +47,9 @@ const state = {
     query: '',
     sort: 'newest',
   },
+  topCategory: '',
+  topMethod: '',
+  highestMonth: '',
   isSyncing: false,
   lastSyncedAt: 0,
   pendingDeleteItem: null,
@@ -79,56 +94,8 @@ async function loadConditionalFeatures() {
     );
   }
 
-  if (!Object.hasOwn(HTMLElement.prototype, 'focusGroup')) {
-    tasks.push(
-      import('https://esm.sh/@microsoft/focusgroup-polyfill')
-        .then((mod) => {
-          if (typeof mod?.polyfill === 'function') {
-            mod.polyfill();
-          } else {
-            attachManualTabKeyFallback();
-          }
-        })
-        .catch(() => {
-          attachManualTabKeyFallback();
-        }),
-    );
-  }
-
   await Promise.allSettled(tasks);
   installClosedByFallback();
-}
-
-function attachManualTabKeyFallback() {
-  const tablist = document.querySelector('.tablist');
-  if (!tablist) return;
-  tablist.setAttribute('role', 'tablist');
-  const tabs = [...tablist.querySelectorAll('.tab-btn')];
-  tabs.forEach((tab) => {
-    tab.setAttribute('role', 'tab');
-    const isSelected = tab.getAttribute('aria-selected') === 'true';
-    tab.tabIndex = isSelected ? 0 : -1;
-  });
-
-  tablist.addEventListener('keydown', (event) => {
-    const current = event.target.closest('.tab-btn');
-    if (!current) return;
-    const idx = tabs.indexOf(current);
-    if (idx === -1) return;
-
-    let nextIdx = null;
-    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
-    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
-    else if (event.key === 'Home') nextIdx = 0;
-    else if (event.key === 'End') nextIdx = tabs.length - 1;
-    else return;
-
-    event.preventDefault();
-    tabs.forEach((t, i) => {
-      t.tabIndex = i === nextIdx ? 0 : -1;
-    });
-    tabs[nextIdx].focus();
-  });
 }
 
 function attachManualInvokerFallback() {
@@ -201,6 +168,33 @@ const DateCal = {
     return this.todayIso().slice(0, 7);
   },
 
+  shiftYearMonth(yearMonthStr, deltaMonths) {
+    if (!/^\d{4}-\d{2}$/.test(yearMonthStr)) return this.currentYearMonth();
+    const [y, m] = yearMonthStr.split('-').map(Number);
+    const probe = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+    const py = String(probe.getUTCFullYear());
+    const pm = String(probe.getUTCMonth() + 1).padStart(2, '0');
+    return `${py}-${pm}`;
+  },
+
+  daysInMonth(yearMonthStr) {
+    if (!/^\d{4}-\d{2}$/.test(yearMonthStr)) return 30;
+    if (typeof Temporal !== 'undefined') {
+      return Temporal.PlainYearMonth.from(yearMonthStr).daysInMonth;
+    }
+    const [y, m] = yearMonthStr.split('-').map(Number);
+    return new Date(Date.UTC(y, m, 0)).getUTCDate();
+  },
+
+  allDaysInMonthIso(yearMonthStr) {
+    const totalDays = this.daysInMonth(yearMonthStr);
+    const out = [];
+    for (let day = 1; day <= totalDays; day += 1) {
+      out.push(`${yearMonthStr}-${String(day).padStart(2, '0')}`);
+    }
+    return out;
+  },
+
   lastNDaysIso(count) {
     const todayStr = this.todayIso();
     const out = [];
@@ -221,15 +215,6 @@ const DateCal = {
       out.push(`${py}-${pm}-${pd}`);
     }
     return out;
-  },
-
-  daysInMonth(yearMonthStr) {
-    if (!/^\d{4}-\d{2}$/.test(yearMonthStr)) return 30;
-    if (typeof Temporal !== 'undefined') {
-      return Temporal.PlainYearMonth.from(yearMonthStr).daysInMonth;
-    }
-    const [y, m] = yearMonthStr.split('-').map(Number);
-    return new Date(Date.UTC(y, m, 0)).getUTCDate();
   },
 
   compareIsoDesc(a, b) {
@@ -294,6 +279,16 @@ const DateCal = {
       timeZone: 'UTC',
     }).format(new Date(Date.UTC(y, m - 1, 15, 12)));
   },
+
+  formatShortMonth(yearMonthStr) {
+    if (!/^\d{4}-\d{2}$/.test(yearMonthStr)) return yearMonthStr;
+    const [y, m] = yearMonthStr.split('-').map(Number);
+    const shortMon = new Intl.DateTimeFormat('id-ID', {
+      month: 'short',
+      timeZone: 'UTC',
+    }).format(new Date(Date.UTC(y, m - 1, 15, 12)));
+    return `${shortMon} '${String(y).slice(-2)}`;
+  },
 };
 
 /* ==========================================================================
@@ -312,10 +307,10 @@ function formatRupiah(amount) {
 
 function formatCompactRupiah(amount) {
   const n = Math.round(Number(amount) || 0);
-  if (n === 0) return 'Rp0';
+  if (n === 0) return '0';
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}jt`;
   if (n >= 1_000) return `${Math.round(n / 1_000)}rb`;
-  return `Rp${n}`;
+  return `${n}`;
 }
 
 function parseNominalInput(raw) {
@@ -338,7 +333,7 @@ function createExpenseId() {
 }
 
 /* ==========================================================================
-   4. Validasi Form Interaktif & Sinkronisasi ARIA (:user-invalid + fallback)
+   4. Validasi Form Interaktif & Sinkronisasi ARIA (Modal Pengaturan & Edit)
    ========================================================================== */
 
 function setupFormValidationAndAria() {
@@ -388,12 +383,9 @@ function setupFormValidationAndAria() {
   const supportsUserInvalid = CSS.supports('selector(:user-invalid)');
   const fallbackDirty = new WeakMap();
 
-  const isFieldUserInvalid = (el) => {
-    if (supportsUserInvalid) {
-      return el.matches(':user-invalid');
-    }
-    return el.classList.contains('user-invalid-fallback');
-  };
+  const isFieldUserInvalid = (el) => (
+    supportsUserInvalid ? el.matches(':user-invalid') : el.classList.contains('user-invalid-fallback')
+  );
 
   const syncAria = (el, announce = false) => {
     if (!el?.matches?.('input, select, textarea')) return;
@@ -534,7 +526,7 @@ function attachNominalValidation(inputEl, { allowEmpty = false } = {}) {
 }
 
 /* ==========================================================================
-   5. Tema 3-State (System / Light / Dark) di Dialog Pengaturan
+   5. Tema 3-State (Default Pastel Terang / Ikuti Sistem / Gelap Lembut)
    ========================================================================== */
 
 function setupThemeController() {
@@ -548,9 +540,11 @@ function setupThemeController() {
   const getStoredTheme = () => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      return saved === 'light' || saved === 'dark' ? saved : 'system';
+      if (saved === 'dark') return 'dark';
+      if (saved === 'light dark') return 'system';
+      return 'light';
     } catch {
-      return 'system';
+      return 'light';
     }
   };
 
@@ -560,20 +554,20 @@ function setupThemeController() {
 
     if (themeLightMeta && themeDarkMeta) {
       if (mode === 'dark') {
-        themeLightMeta.content = '#000000';
-        themeDarkMeta.content = '#000000';
+        themeLightMeta.content = '#121619';
+        themeDarkMeta.content = '#121619';
       } else if (mode === 'light') {
-        themeLightMeta.content = '#faf7fb';
-        themeDarkMeta.content = '#faf7fb';
+        themeLightMeta.content = '#fbf8fb';
+        themeDarkMeta.content = '#fbf8fb';
       } else {
-        themeLightMeta.content = '#faf7fb';
-        themeDarkMeta.content = '#000000';
+        themeLightMeta.content = '#fbf8fb';
+        themeDarkMeta.content = '#121619';
       }
     }
 
-    const currentSystemText = darkQuery.matches ? 'Hitam AMOLED' : 'Pastel Terang';
+    const currentSystemText = darkQuery.matches ? 'Gelap Lembut' : 'Pastel Terang';
     if (systemLabel) {
-      systemLabel.textContent = `Sistem (saat ini ${currentSystemText})`;
+      systemLabel.textContent = `Ikuti Sistem (saat ini ${currentSystemText})`;
     }
 
     radios.forEach((radio) => {
@@ -583,11 +577,8 @@ function setupThemeController() {
 
   const setThemeMode = (mode) => {
     try {
-      if (mode === 'system') {
-        localStorage.removeItem(THEME_STORAGE_KEY);
-      } else if (mode === 'light' || mode === 'dark') {
-        localStorage.setItem(THEME_STORAGE_KEY, mode);
-      }
+      const storedVal = mode === 'system' ? 'light dark' : mode;
+      localStorage.setItem(THEME_STORAGE_KEY, storedVal);
     } catch {
       // Tetap terapkan tema ke meta meski storage diblokir
     }
@@ -602,7 +593,6 @@ function setupThemeController() {
     });
   });
 
-  // Perbarui label status saat OS berubah tanpa menghapus nilai pilihan pengguna
   darkQuery.addEventListener('change', () => {
     applyThemeUI(getStoredTheme());
   });
@@ -634,7 +624,6 @@ function announceText(message) {
 }
 
 function showToast(message, tone = 'info', triggerEl = null) {
-  // Jangan munculkan toast di latar belakang saat modal dialog sedang terbuka
   if (document.querySelector('dialog:modal')) {
     return;
   }
@@ -667,12 +656,12 @@ function showToast(message, tone = 'info', triggerEl = null) {
   region.append(toast);
 
   const stackIndex = state.activeToasts.length;
-  toast.style.insetBlockEnd = `calc(1rem + ${stackIndex * 4.5}rem)`;
+  toast.style.insetBlockEnd = `calc(1rem + ${stackIndex * 4.4}rem)`;
   state.activeToasts.push(toast);
 
   const repositionToasts = () => {
     state.activeToasts.forEach((node, idx) => {
-      node.style.insetBlockEnd = `calc(1rem + ${idx * 4.5}rem)`;
+      node.style.insetBlockEnd = `calc(1rem + ${idx * 4.4}rem)`;
     });
   };
 
@@ -881,7 +870,6 @@ const SheetsClient = {
       const response = await fetch(normalized, {
         method: 'POST',
         redirect: 'follow',
-        // text/plain menghindari CORS preflight OPTIONS yang tidak ditangani Apps Script
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -926,7 +914,7 @@ const SheetsClient = {
 };
 
 /* ==========================================================================
-   8. Rendering Dashboard, Grafik, dan Tabel Responsif
+   8. Scope & Cross-Filter Helpers
    ========================================================================== */
 
 function setConnectionBadge(status, labelText) {
@@ -936,12 +924,34 @@ function setConnectionBadge(status, labelText) {
   badge.textContent = labelText;
 }
 
-function getFilteredItems() {
-  const { month, category, method, query, sort } = state.filters;
-  const q = query.trim().toLowerCase();
+function getCategoryIndex(category) {
+  const idx = CATEGORIES.indexOf(category);
+  return idx >= 0 ? idx : CATEGORIES.length - 1;
+}
 
-  const filtered = state.items.filter((item) => {
-    if (month && !String(item.tanggal || '').startsWith(month)) return false;
+function getMethodIndex(method) {
+  const idx = PAYMENT_METHODS.indexOf(method);
+  return idx >= 0 ? idx : PAYMENT_METHODS.length - 1;
+}
+
+function getScopeItems() {
+  if (state.scope === 'all') {
+    return state.items;
+  }
+  const activeMonth = state.filters.month || DateCal.currentYearMonth();
+  return state.items.filter((item) => String(item.tanggal || '').startsWith(activeMonth));
+}
+
+function getFilteredItems() {
+  const { category, method, query, sort } = state.filters;
+  const q = query.trim().toLowerCase();
+  const base = getScopeItems();
+
+  const filtered = base.filter((item) => {
+    if (state.scope === 'month' && state.selectedDate && item.tanggal !== state.selectedDate) return false;
+    if (state.scope === 'all' && state.selectedTrendMonth && !String(item.tanggal || '').startsWith(state.selectedTrendMonth)) {
+      return false;
+    }
     if (category !== 'ALL' && item.kategori !== category) return false;
     if (method !== 'ALL' && item.metode !== method) return false;
     if (q) {
@@ -967,81 +977,130 @@ function getFilteredItems() {
   });
 }
 
-function getCategoryIndex(category) {
-  const idx = CATEGORIES.indexOf(category);
-  return idx >= 0 ? idx : CATEGORIES.length - 1;
+function hasActiveSubFilters() {
+  return Boolean(
+    state.filters.category !== 'ALL' ||
+    state.filters.method !== 'ALL' ||
+    state.filters.query.trim() !== '' ||
+    (state.scope === 'month' && state.selectedDate) ||
+    (state.scope === 'all' && state.selectedTrendMonth),
+  );
+}
+
+function syncFilterControlsFromState() {
+  const catEl = document.getElementById('filter-category');
+  const metEl = document.getElementById('filter-method');
+  const queryEl = document.getElementById('filter-query');
+  const sortEl = document.getElementById('filter-sort');
+  const monthEl = document.getElementById('filter-month');
+  if (catEl) catEl.value = state.filters.category;
+  if (metEl) metEl.value = state.filters.method;
+  if (queryEl) queryEl.value = state.filters.query;
+  if (sortEl) sortEl.value = state.filters.sort;
+  if (monthEl && state.filters.month) monthEl.value = state.filters.month;
+}
+
+function resetAllSubFilters() {
+  state.filters.category = 'ALL';
+  state.filters.method = 'ALL';
+  state.filters.query = '';
+  state.selectedDate = '';
+  state.selectedTrendMonth = '';
+  syncFilterControlsFromState();
+  renderDashboard();
+}
+
+function toggleCategoryFilter(category) {
+  state.filters.category = state.filters.category === category ? 'ALL' : category;
+  syncFilterControlsFromState();
+  renderDashboard();
+}
+
+function toggleMethodFilter(method) {
+  state.filters.method = state.filters.method === method ? 'ALL' : method;
+  syncFilterControlsFromState();
+  renderDashboard();
+}
+
+function jumpToMonth(yearMonth) {
+  if (!/^\d{4}-\d{2}$/.test(yearMonth)) return;
+  state.scope = 'month';
+  state.filters.month = yearMonth;
+  state.selectedDate = '';
+  state.selectedTrendMonth = '';
+  syncScopeUI();
+  syncFilterControlsFromState();
+  renderDashboard();
+}
+
+function syncScopeUI({ updateHash = true } = {}) {
+  const isMonth = state.scope === 'month';
+  const monthBtn = document.getElementById('scope-month-btn');
+  const allBtn = document.getElementById('scope-all-btn');
+  const monthNav = document.getElementById('month-nav-group');
+  const rangeBadge = document.getElementById('all-range-badge');
+  const trendToggle = document.getElementById('trend-mode-toggle');
+
+  if (monthBtn) monthBtn.setAttribute('aria-selected', String(isMonth));
+  if (allBtn) allBtn.setAttribute('aria-selected', String(!isMonth));
+  if (monthNav) monthNav.hidden = !isMonth;
+  if (rangeBadge) rangeBadge.hidden = isMonth;
+  if (trendToggle) trendToggle.hidden = !isMonth;
+
+  if (updateHash) {
+    const nextHash = isMonth ? '#bulan-ini' : '#keseluruhan';
+    if (window.location.hash !== nextHash) {
+      history.replaceState(null, '', nextHash);
+    }
+  }
+}
+
+/* ==========================================================================
+   9. Interactive Dashboard Rendering (Hero, KPIs, Donut, Trend, Methods, Table)
+   ========================================================================== */
+
+function computeMonthlyBuckets(items) {
+  const byMonth = new Map();
+  for (const item of items) {
+    const ym = String(item.tanggal || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+    const prev = byMonth.get(ym) || { ym, total: 0, count: 0 };
+    prev.total += Number(item.nominal) || 0;
+    prev.count += 1;
+    byMonth.set(ym, prev);
+  }
+  return [...byMonth.values()].toSorted((a, b) => a.ym.localeCompare(b.ym));
 }
 
 function renderDashboard() {
   const todayIso = DateCal.todayIso();
   const currentYm = DateCal.currentYearMonth();
   const activeMonth = state.filters.month || currentYm;
+  const isMonthScope = state.scope === 'month';
 
   const thisMonthBtn = document.getElementById('btn-this-month');
   if (thisMonthBtn) {
-    thisMonthBtn.hidden = activeMonth === currentYm;
+    thisMonthBtn.hidden = !isMonthScope || activeMonth === currentYm;
   }
 
-  // Ringkasan Hari Ini (Bagian 1 Input Cepat & Bagian 2 KPI 1)
-  const todayItems = state.items.filter((item) => item.tanggal === todayIso);
-  const todayTotal = todayItems.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
+  const scopeItems = getScopeItems();
+  const scopeTotal = scopeItems.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
+  const allMonths = computeMonthlyBuckets(state.items);
 
-  const quickTodayTotal = document.getElementById('quick-today-total');
-  const quickTodayCount = document.getElementById('quick-today-count');
-  if (quickTodayTotal) quickTodayTotal.textContent = formatRupiah(todayTotal);
-  if (quickTodayCount) quickTodayCount.textContent = `${todayItems.length} transaksi`;
-
-  // Strip Catatan Terakhir di Bagian 1
-  const lastStrip = document.getElementById('last-entry-strip');
-  const lastText = document.getElementById('last-entry-text');
-  if (lastStrip && lastText) {
-    const newestItem = state.items.toSorted((a, b) => {
-      const cmp = DateCal.compareIsoDesc(a.tanggal, b.tanggal);
-      return cmp !== 0 ? cmp : (b.createdAt || '').localeCompare(a.createdAt || '');
-    })[0];
-    if (newestItem) {
-      lastStrip.hidden = false;
-      lastText.textContent = `${newestItem.deskripsi} • ${formatRupiah(newestItem.nominal)} (${newestItem.kategori}, ${DateCal.formatDisplayDate(newestItem.tanggal)})`;
+  // All-time date range badge
+  const rangeBadge = document.getElementById('all-range-badge');
+  if (rangeBadge) {
+    if (allMonths.length >= 2) {
+      rangeBadge.textContent = `${DateCal.formatShortMonth(allMonths[0].ym)} – ${DateCal.formatShortMonth(allMonths[allMonths.length - 1].ym)} • ${allMonths.length} bulan`;
+    } else if (allMonths.length === 1) {
+      rangeBadge.textContent = `${DateCal.formatDisplayMonth(allMonths[0].ym)} • 1 bulan`;
     } else {
-      lastStrip.hidden = true;
+      rangeBadge.textContent = 'Belum ada data tercatat';
     }
   }
 
-  document.getElementById('kpi-today-amount').textContent = formatRupiah(todayTotal);
-  document.getElementById('kpi-today-meta').textContent =
-    `${todayItems.length} transaksi (${DateCal.formatDisplayDate(todayIso)})`;
-
-  const budgetWrap = document.getElementById('budget-progress-wrap');
-  const budgetBar = document.getElementById('budget-progress');
-  const budgetLabel = document.getElementById('budget-progress-label');
-  const dailyBudget = Number(state.config.dailyBudget) || 0;
-
-  if (dailyBudget > 0) {
-    budgetWrap.hidden = false;
-    const pct = Math.round((todayTotal / dailyBudget) * 100);
-    budgetBar.max = dailyBudget;
-    budgetBar.value = Math.min(todayTotal, dailyBudget);
-    budgetWrap.classList.toggle('is-over', todayTotal > dailyBudget);
-    budgetLabel.textContent = `${pct}% dari batas ${formatRupiah(dailyBudget)}`;
-  } else {
-    budgetWrap.hidden = true;
-  }
-
-  // KPI 2 & 3 & 4: Bulan Aktif
-  const monthItems = state.items.filter((item) => String(item.tanggal || '').startsWith(activeMonth));
-  const monthTotal = monthItems.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
-  const elapsedDays = activeMonth === currentYm
-    ? Number(todayIso.slice(8, 10)) || 1
-    : DateCal.daysInMonth(activeMonth);
-  const avgPerDay = monthTotal / Math.max(1, elapsedDays);
-
-  document.getElementById('kpi-month-amount').textContent = formatRupiah(monthTotal);
-  document.getElementById('kpi-month-meta').textContent =
-    `${monthItems.length} transaksi • rata-rata ${formatRupiah(avgPerDay)}/hari`;
-  document.getElementById('insights-month-label').textContent = DateCal.formatDisplayMonth(activeMonth);
-
-  // Pengelompokan per kategori dengan Object.groupBy()
-  const groupedByCat = Object.groupBy(monthItems, (item) => item.kategori || 'Lainnya');
+  // Category aggregation
+  const groupedByCat = Object.groupBy(scopeItems, (item) => item.kategori || 'Lainnya');
   const categoryStats = CATEGORIES
     .filter((cat) => Object.hasOwn(groupedByCat, cat))
     .map((cat) => {
@@ -1051,127 +1110,748 @@ function renderDashboard() {
     })
     .toSorted((a, b) => b.total - a.total);
 
-  const topCat = categoryStats[0];
-  if (topCat && monthTotal > 0) {
-    const share = Math.round((topCat.total / monthTotal) * 100);
-    document.getElementById('kpi-top-category').textContent = topCat.category;
-    document.getElementById('kpi-top-category-meta').textContent =
-      `${formatRupiah(topCat.total)} (${share}% porsi bulan ini)`;
-  } else {
-    document.getElementById('kpi-top-category').textContent = 'Belum ada data';
-    document.getElementById('kpi-top-category-meta').textContent = '0% dari total bulan ini';
-  }
+  // Payment method aggregation
+  const groupedByMethod = Object.groupBy(scopeItems, (item) => item.metode || 'QRIS');
+  const methodKeys = [...new Set([...PAYMENT_METHODS, ...Object.keys(groupedByMethod)])];
+  const methodStats = methodKeys
+    .filter((m) => Object.hasOwn(groupedByMethod, m))
+    .map((method) => {
+      const list = groupedByMethod[method] ?? [];
+      const total = list.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
+      return { method, count: list.length, total };
+    })
+    .toSorted((a, b) => b.total - a.total);
 
-  // KPI 4: Transaksi Terbesar Bulan Ini
-  const maxTx = monthItems.toSorted((a, b) => (Number(b.nominal) || 0) - (Number(a.nominal) || 0))[0];
-  const maxTxEl = document.getElementById('kpi-max-tx');
-  const maxTxMetaEl = document.getElementById('kpi-max-tx-meta');
-  if (maxTxEl && maxTxMetaEl) {
-    if (maxTx) {
-      maxTxEl.textContent = formatRupiah(maxTx.nominal);
-      maxTxMetaEl.textContent = `${maxTx.deskripsi} • ${DateCal.formatDisplayDate(maxTx.tanggal)}`;
+  const topCat = categoryStats[0] || null;
+  const topMethod = methodStats[0] || null;
+  const maxTx = scopeItems.toSorted((a, b) => (Number(b.nominal) || 0) - (Number(a.nominal) || 0))[0] || null;
+
+  state.topCategory = topCat ? topCat.category : '';
+  state.topMethod = topMethod ? topMethod.method : '';
+
+  // Hero & Side Mini-Panel
+  const heroEyebrow = document.getElementById('hero-eyebrow');
+  const heroHeading = document.getElementById('dashboard-heading');
+  const heroAmount = document.getElementById('hero-total-amount');
+  const heroDelta = document.getElementById('hero-delta-chip');
+  const heroSubline = document.getElementById('hero-subline');
+  const sideLabel = document.getElementById('hero-side-label');
+  const sideCount = document.getElementById('hero-side-count');
+  const sideValue = document.getElementById('hero-side-value');
+  const sideFoot = document.getElementById('hero-side-foot');
+  const budgetWrap = document.getElementById('budget-progress-wrap');
+  const budgetFill = document.getElementById('budget-progress-fill');
+  const budgetLabel = document.getElementById('budget-progress-label');
+
+  const kpi1Label = document.getElementById('kpi-1-label');
+  const kpi1Value = document.getElementById('kpi-1-value');
+  const kpi1Meta = document.getElementById('kpi-1-meta');
+  const kpi2Value = document.getElementById('kpi-2-value');
+  const kpi2Meta = document.getElementById('kpi-2-meta');
+  const kpi3Card = document.getElementById('kpi-card-3');
+  const kpi3Label = document.getElementById('kpi-3-label');
+  const kpi3Value = document.getElementById('kpi-3-value');
+  const kpi3Meta = document.getElementById('kpi-3-meta');
+  const kpi4Value = document.getElementById('kpi-4-value');
+  const kpi4Meta = document.getElementById('kpi-4-meta');
+
+  if (isMonthScope) {
+    const elapsedDays = activeMonth === currentYm
+      ? Number(todayIso.slice(8, 10)) || 1
+      : DateCal.daysInMonth(activeMonth);
+    const avgPerDay = scopeTotal / Math.max(1, elapsedDays);
+
+    heroEyebrow.textContent = activeMonth === currentYm ? 'Ringkasan Bulan Ini' : 'Ringkasan Bulan Dipilih';
+    heroHeading.textContent = `Pengeluaran ${DateCal.formatDisplayMonth(activeMonth)}`;
+    heroAmount.textContent = formatRupiah(scopeTotal);
+    heroSubline.textContent = `${scopeItems.length} transaksi • rata-rata ${formatRupiah(avgPerDay)}/hari`;
+
+    // Comparison vs previous month
+    const prevYm = DateCal.shiftYearMonth(activeMonth, -1);
+    const prevTotal = state.items
+      .filter((item) => String(item.tanggal || '').startsWith(prevYm))
+      .reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
+
+    if (prevTotal > 0) {
+      const pctDiff = Math.round(((scopeTotal - prevTotal) / prevTotal) * 100);
+      heroDelta.hidden = false;
+      if (pctDiff < 0) {
+        heroDelta.dataset.trend = 'down';
+        heroDelta.textContent = `↓ ${Math.abs(pctDiff)}% dari ${DateCal.formatShortMonth(prevYm)}`;
+      } else if (pctDiff > 0) {
+        heroDelta.dataset.trend = 'up';
+        heroDelta.textContent = `↑ ${pctDiff}% dari ${DateCal.formatShortMonth(prevYm)}`;
+      } else {
+        heroDelta.dataset.trend = 'neutral';
+        heroDelta.textContent = `Sama dengan ${DateCal.formatShortMonth(prevYm)}`;
+      }
     } else {
-      maxTxEl.textContent = formatRupiah(0);
-      maxTxMetaEl.textContent = 'Belum ada transaksi bulan ini';
+      heroDelta.hidden = true;
+    }
+
+    // Side card: Hari Ini + daily budget progress
+    const todayItems = state.items.filter((item) => item.tanggal === todayIso);
+    const todayTotal = todayItems.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
+    sideLabel.textContent = `Hari Ini (${DateCal.formatDisplayDate(todayIso)})`;
+    sideCount.textContent = `${todayItems.length} transaksi`;
+    sideValue.textContent = formatRupiah(todayTotal);
+
+    const dailyBudget = Number(state.config.dailyBudget) || 0;
+    if (dailyBudget > 0) {
+      const pct = Math.round((todayTotal / dailyBudget) * 100);
+      budgetWrap.hidden = false;
+      budgetWrap.classList.toggle('is-over', todayTotal > dailyBudget);
+      budgetFill.style.inlineSize = `${Math.min(100, Math.max(0, pct))}%`;
+      budgetLabel.textContent = `${pct}% dari batas ${formatRupiah(dailyBudget)}`;
+      sideFoot.hidden = true;
+    } else {
+      budgetWrap.hidden = true;
+      sideFoot.hidden = false;
+      sideFoot.textContent = 'Atur target anggaran harian di menu Pengaturan';
+    }
+
+    // KPI 1: Rata-rata Harian
+    kpi1Label.textContent = 'Rata-rata Harian';
+    kpi1Value.textContent = formatRupiah(avgPerDay);
+    kpi1Meta.textContent = activeMonth === currentYm
+      ? `Dari ${elapsedDays} hari berjalan bulan ini`
+      : `Dari ${elapsedDays} hari pada bulan tersebut`;
+
+    // KPI 3: Metode Terbanyak (clickable)
+    state.highestMonth = '';
+    kpi3Card.setAttribute('role', 'button');
+    kpi3Card.tabIndex = 0;
+    kpi3Card.setAttribute('aria-label', 'Filter berdasarkan metode pembayaran terbanyak');
+    kpi3Label.textContent = 'Metode Terbanyak';
+    if (topMethod && scopeTotal > 0) {
+      const share = Math.round((topMethod.total / scopeTotal) * 100);
+      kpi3Value.textContent = topMethod.method;
+      kpi3Meta.textContent = `${formatRupiah(topMethod.total)} (${share}% • ${topMethod.count}×)`;
+    } else {
+      kpi3Value.textContent = 'Belum ada data';
+      kpi3Meta.textContent = '0 transaksi';
+    }
+  } else {
+    // Scope: Keseluruhan
+    const activeMonthsCount = Math.max(1, allMonths.length);
+    const avgPerMonth = allMonths.length > 0 ? scopeTotal / activeMonthsCount : 0;
+    const currentMonthItems = state.items.filter((item) => String(item.tanggal || '').startsWith(currentYm));
+    const currentMonthTotal = currentMonthItems.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
+    const currentMonthShare = scopeTotal > 0 ? Math.round((currentMonthTotal / scopeTotal) * 100) : 0;
+
+    heroEyebrow.textContent = 'Ringkasan Keseluruhan';
+    heroHeading.textContent = 'Total Pengeluaran Keseluruhan';
+    heroAmount.textContent = formatRupiah(scopeTotal);
+    heroSubline.textContent = `${scopeItems.length} transaksi • ${allMonths.length} bulan tercatat • rata-rata ${formatRupiah(avgPerMonth)}/bulan`;
+
+    if (scopeTotal > 0 && currentMonthTotal > 0) {
+      heroDelta.hidden = false;
+      heroDelta.dataset.trend = 'neutral';
+      heroDelta.textContent = `Bulan ini ${currentMonthShare}% dari total`;
+    } else {
+      heroDelta.hidden = true;
+    }
+
+    // Side card: Bulan Ini vs Keseluruhan
+    sideLabel.textContent = `Bulan Ini (${DateCal.formatShortMonth(currentYm)})`;
+    sideCount.textContent = `${currentMonthItems.length} transaksi`;
+    sideValue.textContent = formatRupiah(currentMonthTotal);
+    budgetWrap.hidden = true;
+    sideFoot.hidden = false;
+    sideFoot.textContent = scopeTotal > 0
+      ? `Menyumbang ${currentMonthShare}% dari seluruh pengeluaran`
+      : 'Belum ada transaksi bulan ini';
+
+    // KPI 1: Rata-rata Bulanan
+    kpi1Label.textContent = 'Rata-rata Bulanan';
+    kpi1Value.textContent = formatRupiah(avgPerMonth);
+    kpi1Meta.textContent = allMonths.length > 0
+      ? `Dari ${allMonths.length} bulan aktif`
+      : 'Belum ada data bulanan';
+
+    // KPI 3: Bulan Tertinggi (klik untuk langsung loncat ke bulan tersebut!)
+    const highestBucket = allMonths.toSorted((a, b) => b.total - a.total)[0] || null;
+    state.highestMonth = highestBucket ? highestBucket.ym : '';
+    kpi3Label.textContent = 'Bulan Tertinggi';
+    if (highestBucket) {
+      kpi3Card.setAttribute('role', 'button');
+      kpi3Card.tabIndex = 0;
+      kpi3Card.setAttribute('aria-label', `Buka detail bulan ${DateCal.formatDisplayMonth(highestBucket.ym)}`);
+      kpi3Value.textContent = DateCal.formatShortMonth(highestBucket.ym);
+      kpi3Meta.textContent = `${formatRupiah(highestBucket.total)} (${highestBucket.count}×) • ketuk untuk buka`;
+    } else {
+      kpi3Card.removeAttribute('role');
+      kpi3Card.removeAttribute('tabindex');
+      kpi3Value.textContent = 'Belum ada data';
+      kpi3Meta.textContent = '0 transaksi';
     }
   }
 
-  renderCategoryBreakdown(categoryStats, monthTotal);
-  renderSevenDayTrend();
+  // KPI 2: Kategori Terbesar (berlaku di kedua scope)
+  if (topCat && scopeTotal > 0) {
+    const share = Math.round((topCat.total / scopeTotal) * 100);
+    kpi2Value.textContent = topCat.category;
+    kpi2Meta.textContent = `${formatRupiah(topCat.total)} (${share}% porsi)`;
+  } else {
+    kpi2Value.textContent = 'Belum ada data';
+    kpi2Meta.textContent = '0% dari total';
+  }
+
+  // KPI 4: Transaksi Terbesar
+  if (maxTx) {
+    kpi4Value.textContent = formatRupiah(maxTx.nominal);
+    kpi4Meta.textContent = `${maxTx.deskripsi} • ${DateCal.formatDisplayDate(maxTx.tanggal)}`;
+  } else {
+    kpi4Value.textContent = formatRupiah(0);
+    kpi4Meta.textContent = 'Belum ada transaksi';
+  }
+
+  // Chart subtitle
+  const insightsLabel = document.getElementById('insights-period-label');
+  if (insightsLabel) {
+    insightsLabel.textContent = isMonthScope
+      ? `${DateCal.formatDisplayMonth(activeMonth)} • ketuk kategori untuk filter`
+      : 'Semua periode • ketuk kategori untuk filter';
+  }
+
+  renderCategoryDonutAndList(categoryStats, scopeTotal, scopeItems.length);
+  renderTrendChart(scopeItems, allMonths, activeMonth, todayIso);
+  renderPaymentMethods(methodStats, scopeTotal);
+  renderTopMerchants(scopeItems);
+  renderActiveFilterChips();
   renderHistoryTable();
 }
 
-function renderCategoryBreakdown(categoryStats, monthTotal) {
+function renderCategoryDonutAndList(categoryStats, totalAmount, totalCount) {
+  const svg = document.getElementById('category-donut');
   const listEl = document.getElementById('category-breakdown');
-  if (categoryStats.length === 0 || monthTotal <= 0) {
+  const centerLabel = document.getElementById('donut-center-label');
+  const centerValue = document.getElementById('donut-center-value');
+  const centerSub = document.getElementById('donut-center-sub');
+  const clearBtn = document.getElementById('btn-clear-cat');
+
+  const activeCat = state.filters.category;
+  if (clearBtn) {
+    clearBtn.hidden = activeCat === 'ALL';
+  }
+
+  const showCenter = (label, amount, sub) => {
+    centerLabel.textContent = label;
+    centerValue.textContent = formatRupiah(amount);
+    centerSub.textContent = sub;
+  };
+
+  const resetCenter = () => {
+    if (activeCat !== 'ALL') {
+      const hit = categoryStats.find((s) => s.category === activeCat);
+      if (hit) {
+        const pct = totalAmount > 0 ? Math.round((hit.total / totalAmount) * 100) : 0;
+        showCenter(hit.category, hit.total, `${pct}% • ${hit.count}×`);
+        return;
+      }
+    }
+    showCenter(state.scope === 'month' ? 'Total Bulan' : 'Keseluruhan', totalAmount, `${totalCount} transaksi`);
+  };
+
+  resetCenter();
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const radius = 78;
+  const circumference = 2 * Math.PI * radius;
+
+  const track = document.createElementNS(NS, 'circle');
+  track.setAttribute('class', 'donut-track');
+  track.setAttribute('cx', '110');
+  track.setAttribute('cy', '110');
+  track.setAttribute('r', String(radius));
+
+  if (categoryStats.length === 0 || totalAmount <= 0) {
+    svg.replaceChildren(track);
     const empty = document.createElement('li');
     empty.className = 'category-empty';
-    empty.textContent = 'Belum ada pengeluaran tercatat pada bulan ini.';
+    empty.textContent = 'Belum ada pengeluaran pada periode ini.';
     listEl.replaceChildren(empty);
     return;
   }
 
-  const nodes = categoryStats.map((stat) => {
-    const pct = Math.max(2, Math.round((stat.total / monthTotal) * 100));
+  const slices = [track];
+  let cumulative = 0;
+
+  categoryStats.forEach((stat) => {
+    const fraction = stat.total / totalAmount;
+    const rawArc = fraction * circumference;
+    const gap = categoryStats.length > 1 ? Math.min(3.5, rawArc * 0.18) : 0;
+    const segLen = Math.max(2, rawArc - gap);
+    const offset = -(cumulative * circumference);
+    cumulative += fraction;
+
+    const catIdx = getCategoryIndex(stat.category);
+    const pct = Math.max(1, Math.round(fraction * 100));
+
+    const circle = document.createElementNS(NS, 'circle');
+    circle.setAttribute('class', 'donut-slice');
+    circle.setAttribute('cx', '110');
+    circle.setAttribute('cy', '110');
+    circle.setAttribute('r', String(radius));
+    circle.setAttribute('stroke', `var(--cat-${catIdx})`);
+    circle.setAttribute('stroke-dasharray', `${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}`);
+    circle.setAttribute('stroke-dashoffset', offset.toFixed(2));
+    circle.setAttribute('tabindex', '0');
+    circle.setAttribute('role', 'button');
+    circle.setAttribute('aria-label', `${stat.category}: ${formatRupiah(stat.total)} (${pct}%)`);
+    circle.dataset.category = stat.category;
+
+    if (activeCat !== 'ALL') {
+      circle.classList.toggle('is-selected', activeCat === stat.category);
+      circle.classList.toggle('is-dimmed', activeCat !== stat.category);
+    }
+
+    const previewThis = () => showCenter(stat.category, stat.total, `${pct}% • ${stat.count}×`);
+    circle.addEventListener('pointerenter', previewThis);
+    circle.addEventListener('focus', previewThis);
+    circle.addEventListener('pointerleave', resetCenter);
+    circle.addEventListener('blur', resetCenter);
+    circle.addEventListener('click', () => toggleCategoryFilter(stat.category));
+    circle.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleCategoryFilter(stat.category);
+      }
+    });
+
+    slices.push(circle);
+  });
+
+  svg.replaceChildren(...slices);
+
+  const listNodes = categoryStats.map((stat) => {
+    const pct = Math.max(1, Math.round((stat.total / totalAmount) * 100));
+    const catIdx = getCategoryIndex(stat.category);
+    const isSelected = activeCat === stat.category;
+
     const li = document.createElement('li');
-    li.className = 'category-row';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'category-item-btn';
+    btn.setAttribute('aria-pressed', String(isSelected));
 
     const top = document.createElement('div');
     top.className = 'category-row-top';
+
+    const nameWrap = document.createElement('span');
+    nameWrap.className = 'category-name-wrap';
+
+    const dot = document.createElement('span');
+    dot.className = 'cat-dot';
+    dot.dataset.catIndex = String(catIdx);
 
     const name = document.createElement('span');
     name.className = 'category-name';
     name.textContent = stat.category;
 
+    nameWrap.append(dot, name);
+
     const stats = document.createElement('span');
     stats.className = 'category-stats tabular-nums';
-    stats.textContent = `${formatRupiah(stat.total)} (${pct}% • ${stat.count}×)`;
+    stats.textContent = `${formatRupiah(stat.total)} (${pct}%)`;
 
-    top.append(name, stats);
+    top.append(nameWrap, stats);
 
-    const track = document.createElement('div');
-    track.className = 'category-track';
+    const barTrack = document.createElement('div');
+    barTrack.className = 'category-track';
     const fill = document.createElement('div');
     fill.className = 'category-fill';
-    fill.dataset.catIndex = String(getCategoryIndex(stat.category));
-    fill.style.inlineSize = `${pct}%`;
-    track.append(fill);
+    fill.dataset.catIndex = String(catIdx);
+    fill.style.inlineSize = `${Math.max(3, pct)}%`;
+    barTrack.append(fill);
 
-    li.append(top, track);
+    btn.append(top, barTrack);
+
+    const preview = () => {
+      showCenter(stat.category, stat.total, `${pct}% • ${stat.count}×`);
+      svg.querySelectorAll('.donut-slice').forEach((node) => {
+        node.classList.toggle('is-hovered', node.dataset.category === stat.category);
+      });
+    };
+    const clearPreview = () => {
+      resetCenter();
+      svg.querySelectorAll('.donut-slice.is-hovered').forEach((node) => node.classList.remove('is-hovered'));
+    };
+
+    btn.addEventListener('pointerenter', preview);
+    btn.addEventListener('focus', preview);
+    btn.addEventListener('pointerleave', clearPreview);
+    btn.addEventListener('blur', clearPreview);
+    btn.addEventListener('click', () => toggleCategoryFilter(stat.category));
+
+    li.append(btn);
     return li;
   });
 
-  listEl.replaceChildren(...nodes);
+  listEl.replaceChildren(...listNodes);
 }
 
-function renderSevenDayTrend() {
-  const chartEl = document.getElementById('daily-trend');
-  const days = DateCal.lastNDaysIso(7);
-  const groupedByDay = Object.groupBy(state.items, (item) => item.tanggal);
+function renderTrendChart(scopeItems, allMonths, activeMonth, todayIso) {
+  const chartEl = document.getElementById('trend-chart');
+  const titleEl = document.getElementById('trend-chart-heading');
+  const subEl = document.getElementById('trend-chart-subtitle');
+  const calloutEl = document.getElementById('trend-callout');
+  const calloutText = document.getElementById('trend-callout-text');
+  const actionBtn = document.getElementById('btn-trend-action');
 
-  const dayTotals = days.map((iso) => {
-    const items = Object.hasOwn(groupedByDay, iso) ? groupedByDay[iso] : [];
-    const total = items.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
-    return { iso, total };
-  });
+  const isMonthScope = state.scope === 'month';
+  let buckets = [];
 
-  const maxTotal = Math.max(...dayTotals.map((d) => d.total), 1);
+  if (isMonthScope) {
+    const is7Days = state.trendMode === '7days';
+    titleEl.textContent = is7Days ? 'Tren 7 Hari Terakhir' : `Tren Harian ${DateCal.formatDisplayMonth(activeMonth)}`;
+    subEl.textContent = 'Ketuk batang tanggal untuk memfilter riwayat transaksi';
 
-  const cols = dayTotals.map(({ iso, total }) => {
-    const col = document.createElement('div');
-    col.className = 'trend-col';
-    col.title = `${DateCal.formatDisplayDate(iso)}: ${formatRupiah(total)}`;
+    const days = is7Days ? DateCal.lastNDaysIso(7) : DateCal.allDaysInMonthIso(activeMonth);
+    const sourceItems = is7Days ? state.items : scopeItems;
+    const grouped = Object.groupBy(sourceItems, (item) => item.tanggal);
+
+    buckets = days.map((iso) => {
+      const items = Object.hasOwn(grouped, iso) ? grouped[iso] : [];
+      const total = items.reduce((sum, x) => sum + (Number(x.nominal) || 0), 0);
+      return {
+        key: iso,
+        shortLabel: is7Days ? DateCal.formatShortDay(iso) : String(Number(iso.slice(8, 10))),
+        fullLabel: DateCal.formatDisplayDate(iso),
+        total,
+        count: items.length,
+        isToday: iso === todayIso,
+      };
+    });
+    chartEl.classList.toggle('is-dense', !is7Days);
+  } else {
+    titleEl.textContent = 'Tren Pengeluaran per Bulan';
+    subEl.textContent = 'Ketuk bulan untuk menyaring atau buka detail bulanan';
+    chartEl.classList.remove('is-dense');
+
+    const currentYm = DateCal.currentYearMonth();
+    buckets = allMonths.map((b) => ({
+      key: b.ym,
+      shortLabel: DateCal.formatShortMonth(b.ym),
+      fullLabel: DateCal.formatDisplayMonth(b.ym),
+      total: b.total,
+      count: b.count,
+      isToday: b.ym === currentYm,
+    }));
+  }
+
+  const maxTotal = Math.max(...buckets.map((b) => b.total), 0);
+
+  const setDefaultCallout = () => {
+    if (isMonthScope && state.selectedDate) {
+      const hit = buckets.find((b) => b.key === state.selectedDate);
+      calloutEl.classList.add('is-active');
+      calloutText.textContent = hit
+        ? `Filter aktif: ${hit.fullLabel} • ${formatRupiah(hit.total)} (${hit.count} transaksi)`
+        : `Filter aktif: ${DateCal.formatDisplayDate(state.selectedDate)}`;
+      actionBtn.hidden = false;
+      actionBtn.textContent = 'Hapus Filter Tanggal';
+      actionBtn.onclick = () => {
+        state.selectedDate = '';
+        renderDashboard();
+      };
+      return;
+    }
+
+    if (!isMonthScope && state.selectedTrendMonth) {
+      const hit = buckets.find((b) => b.key === state.selectedTrendMonth);
+      calloutEl.classList.add('is-active');
+      calloutText.textContent = hit
+        ? `${hit.fullLabel} • ${formatRupiah(hit.total)} (${hit.count} transaksi)`
+        : DateCal.formatDisplayMonth(state.selectedTrendMonth);
+      actionBtn.hidden = false;
+      actionBtn.textContent = 'Buka Bulan Ini →';
+      actionBtn.onclick = () => jumpToMonth(state.selectedTrendMonth);
+      return;
+    }
+
+    calloutEl.classList.remove('is-active');
+    actionBtn.hidden = true;
+    actionBtn.onclick = null;
+    if (maxTotal > 0) {
+      const peak = buckets.find((b) => b.total === maxTotal);
+      calloutText.textContent = peak
+        ? `Puncak pengeluaran: ${peak.fullLabel} (${formatRupiah(peak.total)})`
+        : 'Ketuk batang grafik untuk detail';
+    } else {
+      calloutText.textContent = 'Belum ada transaksi untuk ditampilkan pada grafik.';
+    }
+  };
+
+  setDefaultCallout();
+
+  if (buckets.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'category-empty';
+    empty.textContent = 'Belum ada data pengeluaran bulanan.';
+    chartEl.replaceChildren(empty);
+    return;
+  }
+
+  const nodes = buckets.map((bucket) => {
+    const isSelected = isMonthScope
+      ? state.selectedDate === bucket.key
+      : state.selectedTrendMonth === bucket.key;
+    const isPeak = maxTotal > 0 && bucket.total === maxTotal;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'trend-col';
+    if (bucket.isToday) btn.classList.add('is-today');
+    if (isPeak) btn.classList.add('is-peak');
+    btn.setAttribute('role', 'listitem');
+    btn.setAttribute('aria-pressed', String(isSelected));
+    btn.setAttribute('aria-label', `${bucket.fullLabel}: ${formatRupiah(bucket.total)} (${bucket.count} transaksi)`);
+    btn.title = `${bucket.fullLabel}: ${formatRupiah(bucket.total)} (${bucket.count} transaksi)`;
 
     const amt = document.createElement('span');
     amt.className = 'trend-amount tabular-nums';
-    amt.textContent = formatCompactRupiah(total);
+    amt.textContent = bucket.total > 0 ? formatCompactRupiah(bucket.total) : '';
 
     const box = document.createElement('div');
     box.className = 'trend-bar-box';
 
     const bar = document.createElement('div');
-    bar.className = total === 0 ? 'trend-bar is-zero' : 'trend-bar';
-    const heightPct = total === 0 ? 0 : Math.max(8, Math.round((total / maxTotal) * 100));
+    bar.className = bucket.total === 0 ? 'trend-bar is-zero' : 'trend-bar';
+    const heightPct = bucket.total === 0 ? 0 : Math.max(8, Math.round((bucket.total / Math.max(1, maxTotal)) * 100));
     bar.style.blockSize = `${heightPct}%`;
     box.append(bar);
 
-    const dayLabel = document.createElement('span');
-    dayLabel.className = 'trend-day';
-    dayLabel.textContent = DateCal.formatShortDay(iso);
+    const lbl = document.createElement('span');
+    lbl.className = 'trend-day tabular-nums';
+    lbl.textContent = bucket.shortLabel;
 
-    col.append(amt, box, dayLabel);
-    return col;
+    btn.append(amt, box, lbl);
+
+    const previewBar = () => {
+      calloutEl.classList.add('is-active');
+      calloutText.textContent = `${bucket.fullLabel} • ${formatRupiah(bucket.total)} (${bucket.count} transaksi)`;
+    };
+
+    btn.addEventListener('pointerenter', previewBar);
+    btn.addEventListener('focus', previewBar);
+    btn.addEventListener('pointerleave', setDefaultCallout);
+    btn.addEventListener('blur', setDefaultCallout);
+    btn.addEventListener('click', () => {
+      if (isMonthScope) {
+        state.selectedDate = state.selectedDate === bucket.key ? '' : bucket.key;
+      } else {
+        state.selectedTrendMonth = state.selectedTrendMonth === bucket.key ? '' : bucket.key;
+      }
+      renderDashboard();
+    });
+
+    return btn;
   });
 
-  chartEl.replaceChildren(...cols);
+  chartEl.replaceChildren(...nodes);
+}
+
+function renderPaymentMethods(methodStats, scopeTotal) {
+  const meterEl = document.getElementById('method-meter');
+  const listEl = document.getElementById('method-breakdown');
+
+  if (methodStats.length === 0 || scopeTotal <= 0) {
+    meterEl.replaceChildren();
+    const empty = document.createElement('li');
+    empty.className = 'category-empty';
+    empty.textContent = 'Belum ada data metode pembayaran.';
+    listEl.replaceChildren(empty);
+    return;
+  }
+
+  const segs = methodStats.map((stat) => {
+    const pct = Math.max(2, (stat.total / scopeTotal) * 100);
+    const seg = document.createElement('div');
+    seg.className = 'meter-seg';
+    seg.dataset.methodIndex = String(getMethodIndex(stat.method));
+    seg.style.inlineSize = `${pct.toFixed(2)}%`;
+    seg.title = `${stat.method}: ${formatRupiah(stat.total)} (${Math.round(pct)}%)`;
+    return seg;
+  });
+  meterEl.replaceChildren(...segs);
+
+  const rows = methodStats.map((stat) => {
+    const pct = Math.max(1, Math.round((stat.total / scopeTotal) * 100));
+    const isSelected = state.filters.method === stat.method;
+
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'method-row-btn';
+    btn.setAttribute('aria-pressed', String(isSelected));
+
+    const left = document.createElement('span');
+    left.className = 'method-left';
+    const dot = document.createElement('span');
+    dot.className = 'method-dot';
+    dot.dataset.methodIndex = String(getMethodIndex(stat.method));
+    const name = document.createElement('span');
+    name.textContent = stat.method;
+    left.append(dot, name);
+
+    const right = document.createElement('span');
+    right.className = 'method-right tabular-nums';
+    right.textContent = `${formatRupiah(stat.total)} • ${pct}% (${stat.count}×)`;
+
+    btn.append(left, right);
+    btn.addEventListener('click', () => toggleMethodFilter(stat.method));
+    li.append(btn);
+    return li;
+  });
+
+  listEl.replaceChildren(...rows);
+}
+
+function renderTopMerchants(scopeItems) {
+  const listEl = document.getElementById('merchant-breakdown');
+  if (scopeItems.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'category-empty';
+    empty.textContent = 'Belum ada merchant atau pos pengeluaran.';
+    listEl.replaceChildren(empty);
+    return;
+  }
+
+  const byKey = new Map();
+  for (const item of scopeItems) {
+    const label = String(item.deskripsi || '').trim() || 'Lainnya';
+    const key = label.toLowerCase();
+    const entry = byKey.get(key) || { label, total: 0, count: 0 };
+    entry.total += Number(item.nominal) || 0;
+    entry.count += 1;
+    byKey.set(key, entry);
+  }
+
+  const top = [...byKey.values()]
+    .toSorted((a, b) => b.total - a.total)
+    .slice(0, 6);
+  const maxVal = Math.max(...top.map((m) => m.total), 1);
+  const activeQuery = state.filters.query.trim().toLowerCase();
+
+  const rows = top.map((m) => {
+    const isSelected = activeQuery !== '' && activeQuery === m.label.toLowerCase();
+    const widthPct = Math.max(6, Math.round((m.total / maxVal) * 100));
+
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'merchant-row-btn';
+    btn.setAttribute('aria-pressed', String(isSelected));
+
+    const topRow = document.createElement('div');
+    topRow.className = 'merchant-top';
+
+    const name = document.createElement('span');
+    name.className = 'merchant-name';
+    name.textContent = m.label;
+
+    const val = document.createElement('span');
+    val.className = 'merchant-val tabular-nums';
+    val.textContent = `${formatRupiah(m.total)} • ${m.count}×`;
+
+    topRow.append(name, val);
+
+    const track = document.createElement('div');
+    track.className = 'merchant-track';
+    const fill = document.createElement('div');
+    fill.className = 'merchant-fill';
+    fill.style.inlineSize = `${widthPct}%`;
+    track.append(fill);
+
+    btn.append(topRow, track);
+    btn.addEventListener('click', () => {
+      state.filters.query = isSelected ? '' : m.label;
+      syncFilterControlsFromState();
+      renderDashboard();
+    });
+
+    li.append(btn);
+    return li;
+  });
+
+  listEl.replaceChildren(...rows);
+}
+
+function renderActiveFilterChips() {
+  const wrap = document.getElementById('active-filter-chips');
+  if (!wrap) return;
+
+  const chips = [];
+
+  if (state.scope === 'month' && state.selectedDate) {
+    chips.push({
+      label: `Tanggal: ${DateCal.formatDisplayDate(state.selectedDate)}`,
+      onClear: () => { state.selectedDate = ''; renderDashboard(); },
+    });
+  }
+  if (state.scope === 'all' && state.selectedTrendMonth) {
+    chips.push({
+      label: `Bulan: ${DateCal.formatDisplayMonth(state.selectedTrendMonth)}`,
+      onClear: () => { state.selectedTrendMonth = ''; renderDashboard(); },
+    });
+  }
+  if (state.filters.category !== 'ALL') {
+    chips.push({
+      label: `Kategori: ${state.filters.category}`,
+      onClear: () => { state.filters.category = 'ALL'; syncFilterControlsFromState(); renderDashboard(); },
+    });
+  }
+  if (state.filters.method !== 'ALL') {
+    chips.push({
+      label: `Metode: ${state.filters.method}`,
+      onClear: () => { state.filters.method = 'ALL'; syncFilterControlsFromState(); renderDashboard(); },
+    });
+  }
+  if (state.filters.query.trim()) {
+    chips.push({
+      label: `Cari: "${state.filters.query.trim()}"`,
+      onClear: () => { state.filters.query = ''; syncFilterControlsFromState(); renderDashboard(); },
+    });
+  }
+
+  if (chips.length === 0) {
+    wrap.hidden = true;
+    wrap.replaceChildren();
+    return;
+  }
+
+  wrap.hidden = false;
+  const nodes = chips.map((chip) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'filter-chip';
+    btn.textContent = `${chip.label} ✕`;
+    btn.addEventListener('click', chip.onClear);
+    return btn;
+  });
+
+  if (chips.length >= 2) {
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'filter-chip filter-chip-reset';
+    resetBtn.textContent = 'Reset Semua';
+    resetBtn.addEventListener('click', resetAllSubFilters);
+    nodes.push(resetBtn);
+  }
+
+  wrap.replaceChildren(...nodes);
 }
 
 function renderHistoryTable() {
   const tbody = document.getElementById('expense-tbody');
   const emptyState = document.getElementById('empty-state');
+  const emptyTitle = document.getElementById('empty-state-message');
+  const emptyDesc = document.getElementById('empty-state-desc');
   const tableRegion = document.getElementById('table-region');
   const summaryLine = document.getElementById('history-summary-line');
   const seedBtn = document.getElementById('btn-seed-demo');
+  const resetEmptyBtn = document.getElementById('btn-empty-reset-filter');
 
   const rows = getFilteredItems();
   const totalFiltered = rows.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
@@ -1181,7 +1861,28 @@ function renderHistoryTable() {
     tbody.replaceChildren();
     tableRegion.hidden = true;
     emptyState.hidden = false;
-    seedBtn.hidden = isSheetsConnected() || state.items.length > 0;
+
+    const filteredOut = hasActiveSubFilters();
+    if (filteredOut) {
+      emptyTitle.textContent = 'Tidak ada transaksi yang cocok dengan filter aktif.';
+      emptyDesc.textContent = 'Coba hapus sebagian filter kategori, metode, tanggal, atau kata kunci pencarian.';
+      seedBtn.hidden = true;
+      resetEmptyBtn.hidden = false;
+    } else if (isSheetsConnected()) {
+      emptyTitle.textContent = 'Belum ada transaksi pada periode ini.';
+      emptyDesc.textContent = 'Pembayaran QRIS dari MacroDroid Android akan otomatis muncul di sini. Anda juga bisa beralih ke tab Keseluruhan.';
+      seedBtn.hidden = true;
+      resetEmptyBtn.hidden = true;
+    } else {
+      emptyTitle.textContent = state.items.length > 0
+        ? 'Tidak ada pengeluaran pada bulan ini.'
+        : 'Dashboard Mode Lokal masih kosong.';
+      emptyDesc.textContent = state.items.length > 0
+        ? 'Pindah ke tab Keseluruhan atau pilih bulan lain untuk melihat transaksi tersimpan.'
+        : 'Hubungkan Google Sheets di menu Pengaturan, atau isi data contoh 3 bulan untuk mencoba grafik interaktif.';
+      seedBtn.hidden = state.items.length > 0;
+      resetEmptyBtn.hidden = true;
+    }
     return;
   }
 
@@ -1191,13 +1892,11 @@ function renderHistoryTable() {
   const trNodes = rows.map((item) => {
     const tr = document.createElement('tr');
 
-    // Kolom 1: Row header Tanggal (sticky di desktop & header kartu di mobile)
     const thDate = document.createElement('th');
     thDate.scope = 'row';
     thDate.className = 'tabular-nums';
     thDate.textContent = DateCal.formatDisplayDate(item.tanggal);
 
-    // Kolom 2: Deskripsi & Catatan
     const tdDesc = document.createElement('td');
     const descMain = document.createElement('div');
     descMain.className = 'cell-desc-main';
@@ -1210,7 +1909,6 @@ function renderHistoryTable() {
       tdDesc.append(descNote);
     }
 
-    // Kolom 3: Kategori
     const tdCat = document.createElement('td');
     const catBadge = document.createElement('span');
     catBadge.className = 'badge-tag';
@@ -1218,16 +1916,16 @@ function renderHistoryTable() {
     catBadge.textContent = item.kategori;
     tdCat.append(catBadge);
 
-    // Kolom 4: Metode
     const tdMethod = document.createElement('td');
-    tdMethod.textContent = item.metode;
+    const methodBadge = document.createElement('span');
+    methodBadge.className = 'method-pill-tag';
+    methodBadge.textContent = item.metode;
+    tdMethod.append(methodBadge);
 
-    // Kolom 5: Nominal
     const tdAmount = document.createElement('td');
     tdAmount.className = 'cell-amount tabular-nums';
     tdAmount.textContent = formatRupiah(item.nominal);
 
-    // Kolom 6: Aksi
     const tdActions = document.createElement('td');
     const actionWrap = document.createElement('div');
     actionWrap.className = 'row-actions';
@@ -1257,7 +1955,7 @@ function renderHistoryTable() {
 }
 
 /* ==========================================================================
-   9. CRUD Pengeluaran (Lokal & Sinkronisasi Google Sheets)
+   10. Sinkronisasi Google Sheets, Edit, & Hapus Transaksi
    ========================================================================== */
 
 async function syncFromSheets({ silent = false } = {}) {
@@ -1281,13 +1979,13 @@ async function syncFromSheets({ silent = false } = {}) {
     const res = await SheetsClient.list(state.config.webAppUrl, state.config.token);
     state.items = Array.isArray(res.items) ? res.items : [];
     state.lastSyncedAt = Date.now();
-    setConnectionBadge('sheets', 'Terhubung Google Sheets');
+    setConnectionBadge('sheets', 'Terhubung Sheets');
     renderDashboard();
     if (!silent) {
       showToast(`Sinkronisasi berhasil (${state.items.length} transaksi).`, 'success');
     }
   } catch (err) {
-    setConnectionBadge('error', 'Gagal Koneksi Sheets');
+    setConnectionBadge('error', 'Gagal Koneksi');
     renderDashboard();
     showToast(err.message || 'Gagal menyinkronkan dengan Google Sheets.', 'error');
   } finally {
@@ -1296,40 +1994,23 @@ async function syncFromSheets({ silent = false } = {}) {
   }
 }
 
-async function createExpense(item) {
-  if (isSheetsConnected()) {
-    setConnectionBadge('syncing', 'Menyimpan ke Sheets...');
-    try {
-      const res = await SheetsClient.create(state.config.webAppUrl, state.config.token, item);
-      const saved = res.item || item;
-      state.items = [saved, ...state.items];
-      setConnectionBadge('sheets', 'Terhubung Google Sheets');
-      renderDashboard();
-      showToast(`Tersimpan ke Google Sheets: ${saved.deskripsi}`, 'success');
-      return saved;
-    } catch (err) {
-      setConnectionBadge('error', 'Gagal Koneksi Sheets');
-      throw err;
-    }
-  }
-
+async function saveSimulatedLocalExpense(item) {
   const nowIso = new Date().toISOString();
   const saved = { ...item, createdAt: nowIso, updatedAt: nowIso };
   state.items = [saved, ...state.items];
   saveLocalItems(state.items);
   renderDashboard();
-  showToast(`Tersimpan di Mode Lokal: ${saved.deskripsi}`, 'success');
   return saved;
 }
 
 async function updateExpense(updatedItem) {
   if (isSheetsConnected()) {
-    setConnectionBadge('syncing', 'Memperbarui Sheets...');
+    setConnectionBadge('syncing', 'Memperbarui...');
     const res = await SheetsClient.update(state.config.webAppUrl, state.config.token, updatedItem);
     const saved = res.item || updatedItem;
     const idx = state.items.findIndex((x) => x.id === saved.id);
     if (idx !== -1) state.items = state.items.with(idx, saved);
-    setConnectionBadge('sheets', 'Terhubung Google Sheets');
+    setConnectionBadge('sheets', 'Terhubung Sheets');
     renderDashboard();
     return saved;
   }
@@ -1349,16 +2030,16 @@ async function updateExpense(updatedItem) {
 
 async function deleteExpense(item) {
   if (isSheetsConnected()) {
-    setConnectionBadge('syncing', 'Menghapus di Sheets...');
+    setConnectionBadge('syncing', 'Menghapus...');
     try {
       await SheetsClient.remove(state.config.webAppUrl, state.config.token, item.id);
       state.items = state.items.filter((x) => x.id !== item.id);
-      setConnectionBadge('sheets', 'Terhubung Google Sheets');
+      setConnectionBadge('sheets', 'Terhubung Sheets');
       renderDashboard();
       showToast(`Dihapus dari Google Sheets: ${item.deskripsi}`, 'info');
       return;
     } catch (err) {
-      setConnectionBadge('error', 'Gagal Koneksi Sheets');
+      setConnectionBadge('error', 'Gagal Koneksi');
       showToast(err.message || 'Gagal menghapus dari Google Sheets.', 'error');
       return;
     }
@@ -1371,7 +2052,7 @@ async function deleteExpense(item) {
 }
 
 /* ==========================================================================
-   10. Dialogs: Edit, Delete, Settings, dan Guide
+   11. Simulator Notifikasi QRIS & Dialogs (Edit, Delete, Settings, Guide)
    ========================================================================== */
 
 function setDialogStatus(el, tone, message) {
@@ -1764,7 +2445,6 @@ function populateSettingsDialog() {
 }
 
 function setupDialogs(syncAria) {
-  // 1. Delete dialog close handler (selalu reset returnValue setelah dibaca)
   const deleteDialog = document.getElementById('delete-dialog');
   deleteDialog.addEventListener('close', async () => {
     const action = deleteDialog.returnValue;
@@ -1776,7 +2456,6 @@ function setupDialogs(syncAria) {
     }
   });
 
-  // 2. Edit dialog
   const editDialog = document.getElementById('edit-dialog');
   const editForm = document.getElementById('edit-form');
   const editNominal = document.getElementById('edit-nominal');
@@ -1826,7 +2505,6 @@ function setupDialogs(syncAria) {
     }
   });
 
-  // 3. Settings dialog
   const settingsDialog = document.getElementById('settings-dialog');
   const settingsForm = document.getElementById('settings-form');
   const urlInput = document.getElementById('setting-url');
@@ -1841,7 +2519,6 @@ function setupDialogs(syncAria) {
 
   attachNominalValidation(budgetInput, { allowEmpty: true });
 
-  // Isi ulang nilai saat modal pengaturan dibuka
   const observer = new MutationObserver(() => {
     if (settingsDialog.hasAttribute('open')) {
       populateSettingsDialog();
@@ -1969,7 +2646,7 @@ function setupDialogs(syncAria) {
     );
   });
 
-  // 4. Guide dialog: salin kode Code.gs, konfigurasi MacroDroid, dan Simulator QRIS
+  // Guide dialog: salin Code.gs, konfigurasi MacroDroid, & Simulator QRIS
   const guideDialog = document.getElementById('guide-dialog');
   const copyGasBtn = document.getElementById('btn-copy-gas');
   const copyGasStatus = document.getElementById('guide-copy-status');
@@ -2240,7 +2917,7 @@ function setupDialogs(syncAria) {
         return;
       }
 
-      const saved = await createExpense(parsed.item);
+      const saved = await saveSimulatedLocalExpense(parsed.item);
       renderSimResult('success', [
         `Tersimpan (Mode Lokal): ${saved.deskripsi} — ${formatRupiah(saved.nominal)}`,
         `Kategori: ${saved.kategori} • Metode: ${saved.metode} • Tanggal: ${DateCal.formatDisplayDate(saved.tanggal)}`,
@@ -2255,7 +2932,7 @@ function setupDialogs(syncAria) {
 }
 
 /* ==========================================================================
-   11. Ekspor CSV (UTF-8 BOM dengan TextEncoder + anti formula injection)
+   12. Ekspor CSV (UTF-8 BOM + Anti Formula Injection)
    ========================================================================== */
 
 function csvSafeCell(value) {
@@ -2291,13 +2968,12 @@ function exportFilteredCsv() {
     ),
   ];
 
-  // UTF-8 BOM agar Excel membuka huruf dan Rupiah tanpa mojibake
   const bytes = new TextEncoder().encode(`\uFEFF${lines.join('\r\n')}`);
   const blob = new Blob([bytes], { type: 'text/csv;charset=utf-8' });
   const blobUrl = URL.createObjectURL(blob);
 
   const link = document.createElement('a');
-  const suffix = state.filters.month || DateCal.todayIso();
+  const suffix = state.scope === 'all' ? 'keseluruhan' : (state.filters.month || DateCal.currentYearMonth());
   link.href = blobUrl;
   link.download = `pengeluaran-${suffix}.csv`;
   document.body.append(link);
@@ -2309,166 +2985,71 @@ function exportFilteredCsv() {
 }
 
 /* ==========================================================================
-   12. Data Contoh (Mode Lokal) & Event Handlers Utama
+   13. Data Contoh 3 Bulan (Mode Lokal) & Event Handlers Dashboard
    ========================================================================== */
 
 function seedDemoData() {
   if (isSheetsConnected() || state.items.length > 0) return;
 
-  const days = DateCal.lastNDaysIso(5);
+  const todayIso = DateCal.todayIso();
+  const curYm = DateCal.currentYearMonth();
+  const prevYm1 = DateCal.shiftYearMonth(curYm, -1);
+  const prevYm2 = DateCal.shiftYearMonth(curYm, -2);
+  const todayDay = Math.min(28, Number(todayIso.slice(8, 10)) || 10);
+  const mkDate = (ym, d) => `${ym}-${String(Math.min(DateCal.daysInMonth(ym), Math.max(1, d))).padStart(2, '0')}`;
   const nowIso = new Date().toISOString();
-  const sample = [
-    {
-      id: createExpenseId(),
-      tanggal: days[4],
-      kategori: 'Makan & Minum',
-      deskripsi: 'Makan siang ayam geprek + es teh',
-      nominal: 28000,
-      metode: 'QRIS',
-      catatan: 'Warung Mbak Yanti',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    {
-      id: createExpenseId(),
-      tanggal: days[4],
-      kategori: 'Transportasi',
-      deskripsi: 'Isi bensin motor Pertamax',
-      nominal: 35000,
-      metode: 'Tunai',
-      catatan: 'SPBU terdekat',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    {
-      id: createExpenseId(),
-      tanggal: days[3],
-      kategori: 'Belanja Harian',
-      deskripsi: 'Sabun, beras 5kg, dan minyak goreng',
-      nominal: 112000,
-      metode: 'E-Wallet',
-      catatan: 'Minimarket',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    {
-      id: createExpenseId(),
-      tanggal: days[2],
-      kategori: 'Tagihan & Utilitas',
-      deskripsi: 'Token listrik prabayar',
-      nominal: 102500,
-      metode: 'Transfer Bank',
-      catatan: 'Token bulanan',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    {
-      id: createExpenseId(),
-      tanggal: days[0],
-      kategori: 'Makan & Minum',
-      deskripsi: 'Kopi susu gula aren',
-      nominal: 22000,
-      metode: 'QRIS',
-      catatan: '',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
+
+  const entries = [
+    // Bulan ini
+    [todayIso, 'Makan & Minum', 'GoFood • Ayam Geprek Bensu', 48000, 'E-Wallet', 'Auto Notif • Bank Jago + Gojek'],
+    [todayIso, 'Makan & Minum', 'Kopi Kenangan', 25000, 'QRIS', 'Auto QRIS • ShopeePay'],
+    [mkDate(curYm, Math.max(1, todayDay - 1)), 'Belanja Harian', 'Indomaret Sudirman', 64500, 'QRIS', 'Auto QRIS • ShopeePay'],
+    [mkDate(curYm, Math.max(1, todayDay - 2)), 'Transportasi', 'SPBU Pertamina', 40000, 'QRIS', 'Auto QRIS • myBCA'],
+    [mkDate(curYm, Math.max(1, todayDay - 3)), 'Makan & Minum', 'Mie Gacoan', 32000, 'QRIS', 'Auto QRIS • GoPay'],
+    [mkDate(curYm, Math.max(1, todayDay - 4)), 'Tagihan & Utilitas', 'Token Listrik PLN', 152500, 'Transfer Bank', 'Listrik bulanan'],
+    [mkDate(curYm, Math.max(1, todayDay - 5)), 'Makan & Minum', 'Mixue Ice Cream', 18000, 'QRIS', 'Auto QRIS • ShopeePay'],
+    [mkDate(curYm, Math.max(1, todayDay - 6)), 'Kesehatan', 'Apotek K24', 54000, 'QRIS', 'Auto QRIS • Bank Jago'],
+    [mkDate(curYm, 2), 'Hiburan', 'Spotify Premium', 54990, 'E-Wallet', 'Langganan bulanan'],
+    // 1 Bulan lalu
+    [mkDate(prevYm1, 26), 'Makan & Minum', 'GoFood • Sate Khas Senayan', 78000, 'E-Wallet', 'Auto Notif • Bank Jago + Gojek'],
+    [mkDate(prevYm1, 21), 'Belanja Harian', 'Superindo', 185000, 'QRIS', 'Auto QRIS • myBCA'],
+    [mkDate(prevYm1, 16), 'Transportasi', 'SPBU Shell', 55000, 'QRIS', 'Auto QRIS • ShopeePay'],
+    [mkDate(prevYm1, 12), 'Tagihan & Utilitas', 'IndiHome Internet', 315000, 'Transfer Bank', 'Tagihan WiFi'],
+    [mkDate(prevYm1, 8), 'Makan & Minum', 'Kopi Kenangan', 25000, 'QRIS', 'Auto QRIS • ShopeePay'],
+    [mkDate(prevYm1, 4), 'Hiburan', 'Bioskop XXI', 95000, 'QRIS', 'Auto QRIS • GoPay'],
+    // 2 Bulan lalu
+    [mkDate(prevYm2, 24), 'Belanja Harian', 'Alfamart', 112000, 'QRIS', 'Auto QRIS • ShopeePay'],
+    [mkDate(prevYm2, 18), 'Makan & Minum', 'GoFood • Bakmi GM', 62000, 'E-Wallet', 'Auto Notif • Bank Jago + Gojek'],
+    [mkDate(prevYm2, 10), 'Pendidikan', 'Gramedia Buku & ATK', 145000, 'Kartu', 'Buku kerja'],
+    [mkDate(prevYm2, 5), 'Tagihan & Utilitas', 'Token Listrik PLN', 152500, 'Transfer Bank', 'Listrik bulanan'],
   ];
 
-  state.items = sample;
+  state.items = entries.map(([tanggal, kategori, deskripsi, nominal, metode, catatan]) => ({
+    id: createExpenseId(),
+    tanggal,
+    kategori,
+    deskripsi,
+    nominal,
+    metode,
+    catatan,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  }));
+
   saveLocalItems(state.items);
-  state.filters.month = DateCal.currentYearMonth();
-  document.getElementById('filter-month').value = state.filters.month;
+  state.filters.month = curYm;
+  syncFilterControlsFromState();
   renderDashboard();
-  showToast('5 contoh pengeluaran lokal ditambahkan.', 'success');
+  showToast('19 transaksi contoh (3 bulan) berhasil dimuat di Mode Lokal.', 'success');
 }
 
-function setupMainForm(syncAria) {
-  const form = document.getElementById('expense-form');
-  const dateInput = document.getElementById('input-tanggal');
-  const nominalInput = document.getElementById('input-nominal');
-  const submitBtn = document.getElementById('submit-expense-btn');
-
-  dateInput.value = DateCal.todayIso();
-  attachNominalValidation(nominalInput);
-
-  // Chip tambah nominal cepat (+10rb, +20rb, dst.)
-  document.querySelectorAll('[data-add-amount]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const delta = Number(btn.dataset.addAmount) || 0;
-      const current = parseNominalInput(nominalInput.value);
-      const next = (Number.isFinite(current) ? current : 0) + delta;
-      nominalInput.value = formatNominalDisplay(next);
-      nominalInput.setCustomValidity('');
-      syncAria(nominalInput, false);
-    });
-  });
-
-  document.querySelector('[data-reset-amount]')?.addEventListener('click', () => {
-    nominalInput.value = '';
-    nominalInput.setCustomValidity('');
-    syncAria(nominalInput, false);
-    nominalInput.focus();
-  });
-
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (!form.checkValidity()) {
-      form.reportValidity();
-      return;
-    }
-
-    const data = new FormData(form);
-    const nominal = parseNominalInput(data.get('nominal'));
-    if (!Number.isFinite(nominal) || nominal <= 0) {
-      nominalInput.setCustomValidity('Masukkan nominal Rupiah lebih dari 0.');
-      syncAria(nominalInput, true);
-      nominalInput.focus();
-      return;
-    }
-
-    const newItem = {
-      id: createExpenseId(),
-      tanggal: String(data.get('tanggal') || DateCal.todayIso()).trim(),
-      kategori: String(data.get('kategori') || '').trim(),
-      deskripsi: String(data.get('deskripsi') || '').trim(),
-      nominal,
-      metode: String(data.get('metode') || 'QRIS').trim(),
-      catatan: String(data.get('catatan') || '').trim(),
-    };
-
-    submitBtn.disabled = true;
-    submitBtn.textContent = isSheetsConnected() ? 'Menyimpan ke Sheets...' : 'Menyimpan...';
-
-    try {
-      await createExpense(newItem);
-
-      // Pastikan filter bulan berpindah ke bulan transaksi yang baru ditambahkan agar langsung terlihat
-      const itemMonth = newItem.tanggal.slice(0, 7);
-      if (state.filters.month && state.filters.month !== itemMonth) {
-        state.filters.month = itemMonth;
-        document.getElementById('filter-month').value = itemMonth;
-        renderDashboard();
-      }
-
-      const preservedDate = newItem.tanggal;
-      const preservedMethod = newItem.metode;
-      form.reset();
-      dateInput.value = preservedDate;
-      const methodRadio = form.querySelector(`input[name="metode"][value="${CSS.escape(preservedMethod)}"]`);
-      if (methodRadio) methodRadio.checked = true;
-      nominalInput.focus();
-    } catch (err) {
-      showToast(err.message || 'Gagal menyimpan pengeluaran.', 'error');
-    } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = 'Simpan Pengeluaran';
-    }
-  });
-}
-
-function setupFiltersAndUtilities() {
+function setupDashboardControls() {
+  const scopeMonthBtn = document.getElementById('scope-month-btn');
+  const scopeAllBtn = document.getElementById('scope-all-btn');
   const monthInput = document.getElementById('filter-month');
+  const prevMonthBtn = document.getElementById('btn-prev-month');
+  const nextMonthBtn = document.getElementById('btn-next-month');
+  const thisMonthBtn = document.getElementById('btn-this-month');
   const catSelect = document.getElementById('filter-category');
   const methodSelect = document.getElementById('filter-method');
   const queryInput = document.getElementById('filter-query');
@@ -2478,30 +3059,118 @@ function setupFiltersAndUtilities() {
   state.filters.month = currentMonth;
   monthInput.value = currentMonth;
 
+  const setScope = (nextScope) => {
+    if (state.scope === nextScope) return;
+    state.scope = nextScope;
+    state.selectedDate = '';
+    state.selectedTrendMonth = '';
+    syncScopeUI();
+    renderDashboard();
+  };
+
+  scopeMonthBtn?.addEventListener('click', () => setScope('month'));
+  scopeAllBtn?.addEventListener('click', () => setScope('all'));
+
+  const scopeGroup = document.querySelector('.scope-segmented');
+  scopeGroup?.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const target = state.scope === 'month' ? scopeAllBtn : scopeMonthBtn;
+      target?.click();
+      target?.focus();
+    }
+  });
+
   monthInput.addEventListener('change', () => {
-    state.filters.month = monthInput.value;
+    state.filters.month = monthInput.value || DateCal.currentYearMonth();
+    state.selectedDate = '';
     renderDashboard();
   });
 
-  document.getElementById('btn-this-month')?.addEventListener('click', () => {
+  prevMonthBtn?.addEventListener('click', () => {
+    state.filters.month = DateCal.shiftYearMonth(state.filters.month || currentMonth, -1);
+    state.selectedDate = '';
+    monthInput.value = state.filters.month;
+    renderDashboard();
+  });
+
+  nextMonthBtn?.addEventListener('click', () => {
+    state.filters.month = DateCal.shiftYearMonth(state.filters.month || currentMonth, 1);
+    state.selectedDate = '';
+    monthInput.value = state.filters.month;
+    renderDashboard();
+  });
+
+  thisMonthBtn?.addEventListener('click', () => {
     const current = DateCal.currentYearMonth();
     state.filters.month = current;
+    state.selectedDate = '';
     monthInput.value = current;
+    renderDashboard();
+  });
+
+  document.querySelectorAll('[data-trend-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.trendMode;
+      if (!mode || state.trendMode === mode) return;
+      state.trendMode = mode;
+      state.selectedDate = '';
+      document.querySelectorAll('[data-trend-mode]').forEach((node) => {
+        node.setAttribute('aria-pressed', String(node.dataset.trendMode === mode));
+      });
+      renderDashboard();
+    });
+  });
+
+  // Interactive KPI cards
+  const topCatCard = document.getElementById('kpi-card-top-cat');
+  const activateTopCat = () => {
+    if (state.topCategory) toggleCategoryFilter(state.topCategory);
+  };
+  topCatCard?.addEventListener('click', activateTopCat);
+  topCatCard?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      activateTopCat();
+    }
+  });
+
+  const kpi3Card = document.getElementById('kpi-card-3');
+  const activateKpi3 = () => {
+    if (state.scope === 'month' && state.topMethod) {
+      toggleMethodFilter(state.topMethod);
+    } else if (state.scope === 'all' && state.highestMonth) {
+      jumpToMonth(state.highestMonth);
+    }
+  };
+  kpi3Card?.addEventListener('click', activateKpi3);
+  kpi3Card?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      activateKpi3();
+    }
+  });
+
+  document.getElementById('btn-clear-cat')?.addEventListener('click', () => {
+    state.filters.category = 'ALL';
+    syncFilterControlsFromState();
     renderDashboard();
   });
 
   catSelect.addEventListener('change', () => {
     state.filters.category = catSelect.value;
-    renderHistoryTable();
+    renderDashboard();
   });
 
   methodSelect.addEventListener('change', () => {
     state.filters.method = methodSelect.value;
-    renderHistoryTable();
+    renderDashboard();
   });
 
   queryInput.addEventListener('input', () => {
     state.filters.query = queryInput.value;
+    renderActiveFilterChips();
+    renderTopMerchants(getScopeItems());
     renderHistoryTable();
   });
 
@@ -2510,101 +3179,20 @@ function setupFiltersAndUtilities() {
     renderHistoryTable();
   });
 
-  document.getElementById('btn-sync-now').addEventListener('click', () => {
+  document.getElementById('btn-sync-now')?.addEventListener('click', () => {
     syncFromSheets({ silent: false });
   });
 
-  document.getElementById('btn-export-csv').addEventListener('click', exportFilteredCsv);
-  document.getElementById('btn-seed-demo').addEventListener('click', seedDemoData);
-}
+  document.getElementById('btn-export-csv')?.addEventListener('click', exportFilteredCsv);
+  document.getElementById('btn-seed-demo')?.addEventListener('click', seedDemoData);
+  document.getElementById('btn-empty-reset-filter')?.addEventListener('click', resetAllSubFilters);
 
-/* ==========================================================================
-   13. Pengelola 2 Tab Utama (Input Cepat vs Statistik & Data)
-   ========================================================================== */
-
-function setupTabs() {
-  const tablist = document.querySelector('.tablist');
-  const tabs = [...document.querySelectorAll('.tablist .tab-btn')];
-  const panels = [...document.querySelectorAll('.tab-panel')];
-  if (!tablist || tabs.length === 0) return;
-
-  const activateTab = (tabId, { focus = false, updateHash = true } = {}) => {
-    const selectedTab = tabs.find((t) => t.id === tabId) || tabs[0];
-    const targetPanelId = selectedTab.dataset.panel;
-
-    for (const tab of tabs) {
-      const isSelected = tab === selectedTab;
-      tab.setAttribute('aria-selected', String(isSelected));
-      tab.toggleAttribute('focusgroupstart', isSelected);
-      if (tab.hasAttribute('tabindex')) {
-        tab.tabIndex = isSelected ? 0 : -1;
-      }
-    }
-
-    for (const panel of panels) {
-      const isTarget = panel.id === targetPanelId;
-      if (isTarget) {
-        panel.hidden = false;
-      } else {
-        panel.hidden = 'until-found';
-      }
-    }
-
-    try {
-      selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
-    } catch {
-      selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
-
-    if (updateHash) {
-      const nextHash = selectedTab.id === 'tab-stats' ? '#statistik' : '#input';
-      if (window.location.hash !== nextHash) {
-        history.replaceState(null, '', nextHash);
-      }
-    }
-
-    if (focus) {
-      selectedTab.focus();
-    }
-  };
-
-  tabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-      activateTab(tab.id, { focus: false });
-    });
-
-    // Selection follows focus untuk navigasi panah keyboard
-    tab.addEventListener('focus', () => {
-      if (tab.getAttribute('aria-selected') !== 'true') {
-        activateTab(tab.id, { focus: false });
-      }
-    });
-  });
-
-  // Sinkronisasi otomatis saat Ctrl+F find-in-page mencocokkan konten tersembunyi
-  panels.forEach((panel) => {
-    panel.addEventListener('beforematch', () => {
-      const ownerTab = tabs.find((t) => t.dataset.panel === panel.id);
-      if (ownerTab) {
-        activateTab(ownerTab.id, { focus: false });
-      }
-    });
-  });
-
-  const openStatsFromButton = () => {
-    activateTab('tab-stats', { focus: false });
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
-  };
-
-  document.getElementById('btn-go-stats')?.addEventListener('click', openStatsFromButton);
-  document.getElementById('btn-last-open-stats')?.addEventListener('click', openStatsFromButton);
-
-  if (window.location.hash === '#statistik') {
-    activateTab('tab-stats', { focus: false, updateHash: false });
+  if (window.location.hash === '#keseluruhan') {
+    state.scope = 'all';
   } else {
-    activateTab('tab-input', { focus: false, updateHash: false });
+    state.scope = 'month';
   }
+  syncScopeUI({ updateHash: false });
 }
 
 /* ==========================================================================
@@ -2616,10 +3204,8 @@ async function init() {
 
   state.config = loadLocalConfig();
   setupThemeController();
-  setupTabs();
   const { syncAria } = setupFormValidationAndAria();
-  setupMainForm(syncAria);
-  setupFiltersAndUtilities();
+  setupDashboardControls();
   setupDialogs(syncAria);
 
   await syncFromSheets({ silent: true });

@@ -3,19 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <script>
     try {
-      document.querySelector('meta[name="color-scheme"]').content =
-        localStorage.getItem('color-scheme') ?? 'light dark';
+      const saved = localStorage.getItem('kasharian_theme_v2');
+      if (saved === 'light' || saved === 'dark' || saved === 'light dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
     } catch {}
   </script>
-  <meta name="theme-color" content="#faf7fb" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-  <title>KasHarian — Catat Pengeluaran Harian × Google Sheets</title>
-  <meta name="description" content="Website gratis input pengeluaran harian cepat dengan statistik harian/bulanan, tema pastel, dark mode hitam AMOLED, dan sinkronisasi Google Spreadsheets.">
+  <meta name="theme-color" content="#fbf8fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121619" media="(prefers-color-scheme: dark)">
+  <title>KasHarian — Dashboard Pengeluaran Interaktif × Google Sheets</title>
+  <meta name="description" content="Dashboard pengeluaran interaktif bulan ini dan keseluruhan bertema warna pastel, responsif mobile, dan terhubung gratis ke Google Spreadsheets serta Auto-QRIS Android.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23c4b5fd'/%3E%3Cpath d='M18 22h28M18 32h20M18 42h14' stroke='%231e1433' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='46' cy='42' r='6' fill='%236ee7b7'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23d8ccff'/%3E%3Crect x='14' y='34' width='8' height='16' rx='4' fill='%23231d2e'/%3E%3Crect x='28' y='24' width='8' height='26' rx='4' fill='%23231d2e'/%3E%3Crect x='42' y='16' width='8' height='34' rx='4' fill='%231b6e56'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -26,15 +31,15 @@
     <div class="container header-inner">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="2"/>
-            <path d="M7 9h10M7 13h6M7 17h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="17" cy="15.5" r="2.5" fill="currentColor"/>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <rect x="4" y="13" width="3.6" height="7" rx="1.8" fill="currentColor" opacity="0.55"/>
+            <rect x="10.2" y="9" width="3.6" height="11" rx="1.8" fill="currentColor" opacity="0.8"/>
+            <rect x="16.4" y="4" width="3.6" height="16" rx="1.8" fill="currentColor"/>
           </svg>
         </span>
         <div>
           <span class="brand-name">KasHarian</span>
-          <p class="brand-subtitle">Catat Pengeluaran × Google Sheets</p>
+          <p class="brand-subtitle">Dashboard Pengeluaran × Google Sheets</p>
         </div>
       </div>
 
@@ -42,6 +47,13 @@
         <span id="connection-badge" class="status-pill" data-status="local" role="status" aria-live="polite">
           Mode Lokal
         </span>
+        <button type="button" id="btn-sync-now" class="btn btn-secondary btn-sm" hidden aria-label="Sinkronkan ulang dari Google Sheets">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+          <span>Sinkron</span>
+        </button>
         <button type="button" class="btn btn-secondary btn-sm" command="show-modal" commandfor="guide-dialog">
           Panduan
         </button>
@@ -52,384 +64,306 @@
     </div>
   </header>
 
-  <main id="main-content" class="container main-layout">
-    <div class="app-tabs">
-      <div class="tablist" focusgroup="tablist nomemory" aria-label="Bagian utama KasHarian">
+  <main id="main-content" class="container dashboard-main">
+    <!-- ================================================================
+         1. SCOPE SWITCHER (BULAN INI vs KESELURUHAN) & KONTROL PERIODE
+         ================================================================ -->
+    <section class="scope-bar" aria-label="Pilih rentang waktu dashboard">
+      <div class="scope-segmented" role="tablist" aria-label="Mode tampilan dashboard">
         <button
           type="button"
-          id="tab-input"
-          class="tab-btn"
+          id="scope-month-btn"
+          role="tab"
+          class="scope-tab"
           aria-selected="true"
-          focusgroupstart
-          data-panel="panel-input"
+          data-scope="month"
         >
-          <span aria-hidden="true">✏️</span>
-          <span>Input Cepat</span>
+          Bulan Ini
         </button>
         <button
           type="button"
-          id="tab-stats"
-          class="tab-btn"
+          id="scope-all-btn"
+          role="tab"
+          class="scope-tab"
           aria-selected="false"
-          data-panel="panel-stats"
+          data-scope="all"
         >
-          <span aria-hidden="true">📊</span>
-          <span>Statistik &amp; Data</span>
+          Keseluruhan
         </button>
       </div>
 
-      <div class="tab-panels">
-        <!-- ================================================================
-             BAGIAN 1: KHUSUS INPUT PENGELUARAN (SIMPLE & CEPAT)
-             ================================================================ -->
-        <section id="panel-input" class="tab-panel" role="tabpanel" aria-labelledby="tab-input">
-          <div class="panel-inner panel-input-inner">
-            <div class="quick-today-bar">
-              <div>
-                <span class="quick-today-label">Pengeluaran Hari Ini</span>
-                <div class="quick-today-values">
-                  <strong id="quick-today-total" class="quick-today-amount tabular-nums">Rp0</strong>
-                  <span id="quick-today-count" class="quick-today-count">0 transaksi</span>
-                </div>
-              </div>
-              <button type="button" id="btn-go-stats" class="btn btn-secondary btn-sm">
-                Lihat Statistik →
-              </button>
-            </div>
+      <div class="scope-controls">
+        <div id="month-nav-group" class="month-nav-group">
+          <button type="button" id="btn-prev-month" class="btn-icon-sm" aria-label="Bulan sebelumnya" title="Bulan sebelumnya">
+            ‹
+          </button>
+          <label for="filter-month" class="visually-hidden">Pilih bulan</label>
+          <input type="month" id="filter-month" name="month" class="month-input">
+          <button type="button" id="btn-next-month" class="btn-icon-sm" aria-label="Bulan berikutnya" title="Bulan berikutnya">
+            ›
+          </button>
+          <button type="button" id="btn-this-month" class="btn btn-soft btn-sm" hidden>
+            Bulan Ini
+          </button>
+        </div>
 
-            <section class="card form-card" aria-labelledby="form-heading">
-              <div class="card-header">
-                <h1 id="form-heading" class="card-title">Catat Pengeluaran</h1>
-                <p class="card-subtitle">Isi nominal dan deskripsi, lalu simpan dalam sekali ketuk.</p>
-              </div>
+        <div id="all-range-badge" class="range-badge" hidden>
+          Semua periode tercatat
+        </div>
 
-              <form id="expense-form" aria-labelledby="form-heading" method="POST" action="#local">
-                <div class="field">
-                  <label for="input-nominal">Nominal (Rp) <span aria-hidden="true">*</span></label>
-                  <span id="hint-nominal" class="hint">Ketik angka Rupiah atau gunakan tombol cepat di bawah.</span>
-                  <input
-                    type="text"
-                    id="input-nominal"
-                    name="nominal"
-                    class="input-nominal-hero tabular-nums"
-                    inputmode="numeric"
-                    enterkeyhint="next"
-                    autocomplete="off"
-                    required
-                    pattern="^(?=.*[1-9])[0-9.\s]+$"
-                    placeholder="0"
-                    aria-describedby="hint-nominal"
-                    data-error="err-nominal"
-                  >
-                  <div id="err-nominal" class="error-msg">
-                    <span role="img" aria-label="Galat">⚠️</span> Masukkan nominal Rupiah lebih dari 0 (hanya angka).
-                  </div>
-                  <div class="quick-amounts" role="group" aria-label="Tambah nominal cepat">
-                    <button type="button" class="chip-btn" data-add-amount="10000">+10rb</button>
-                    <button type="button" class="chip-btn" data-add-amount="20000">+20rb</button>
-                    <button type="button" class="chip-btn" data-add-amount="50000">+50rb</button>
-                    <button type="button" class="chip-btn" data-add-amount="100000">+100rb</button>
-                    <button type="button" class="chip-btn chip-reset" data-reset-amount>Reset</button>
-                  </div>
-                </div>
-
-                <div class="field">
-                  <label for="input-deskripsi">Untuk Apa? <span aria-hidden="true">*</span></label>
-                  <span id="hint-deskripsi" class="hint">Contoh: Makan siang, Kopi, Bensin, Token listrik.</span>
-                  <input
-                    type="text"
-                    id="input-deskripsi"
-                    name="deskripsi"
-                    required
-                    minlength="2"
-                    maxlength="120"
-                    enterkeyhint="next"
-                    autocomplete="off"
-                    placeholder="Tulis keterangan singkat..."
-                    aria-describedby="hint-deskripsi"
-                    data-error="err-deskripsi"
-                  >
-                  <div id="err-deskripsi" class="error-msg">
-                    <span role="img" aria-label="Galat">⚠️</span> Isi deskripsi minimal 2 karakter (maksimal 120 karakter).
-                  </div>
-                </div>
-
-                <div class="field-row-2">
-                  <div class="field">
-                    <label for="input-kategori">Kategori <span aria-hidden="true">*</span></label>
-                    <span id="hint-kategori" class="hint">Masuk ke grafik ringkasan.</span>
-                    <select
-                      id="input-kategori"
-                      name="kategori"
-                      required
-                      aria-describedby="hint-kategori"
-                      data-error="err-kategori"
-                    >
-                      <option value="">-- Pilih kategori --</option>
-                      <option value="Makan & Minum">Makan &amp; Minum</option>
-                      <option value="Transportasi">Transportasi</option>
-                      <option value="Belanja Harian">Belanja Harian</option>
-                      <option value="Tagihan & Utilitas">Tagihan &amp; Utilitas</option>
-                      <option value="Kesehatan">Kesehatan</option>
-                      <option value="Hiburan">Hiburan</option>
-                      <option value="Pendidikan">Pendidikan</option>
-                      <option value="Lainnya">Lainnya</option>
-                    </select>
-                    <div id="err-kategori" class="error-msg">
-                      <span role="img" aria-label="Galat">⚠️</span> Pilih salah satu kategori pengeluaran.
-                    </div>
-                  </div>
-
-                  <div class="field">
-                    <label for="input-tanggal">Tanggal <span aria-hidden="true">*</span></label>
-                    <span id="hint-tanggal" class="hint">Terisi hari ini otomatis.</span>
-                    <input
-                      type="date"
-                      id="input-tanggal"
-                      name="tanggal"
-                      required
-                      aria-describedby="hint-tanggal"
-                      data-error="err-tanggal"
-                    >
-                    <div id="err-tanggal" class="error-msg">
-                      <span role="img" aria-label="Galat">⚠️</span> Pilih tanggal pengeluaran yang valid.
-                    </div>
-                  </div>
-                </div>
-
-                <fieldset class="field fieldset-methods">
-                  <legend>Metode Pembayaran <span aria-hidden="true">*</span></legend>
-                  <div class="method-pills">
-                    <div class="method-pill">
-                      <input type="radio" id="metode-qris" name="metode" value="QRIS" checked class="visually-hidden">
-                      <label for="metode-qris">QRIS</label>
-                    </div>
-                    <div class="method-pill">
-                      <input type="radio" id="metode-tunai" name="metode" value="Tunai" class="visually-hidden">
-                      <label for="metode-tunai">Tunai</label>
-                    </div>
-                    <div class="method-pill">
-                      <input type="radio" id="metode-transfer" name="metode" value="Transfer Bank" class="visually-hidden">
-                      <label for="metode-transfer">Transfer Bank</label>
-                    </div>
-                    <div class="method-pill">
-                      <input type="radio" id="metode-ewallet" name="metode" value="E-Wallet" class="visually-hidden">
-                      <label for="metode-ewallet">E-Wallet</label>
-                    </div>
-                    <div class="method-pill">
-                      <input type="radio" id="metode-kartu" name="metode" value="Kartu" class="visually-hidden">
-                      <label for="metode-kartu">Kartu</label>
-                    </div>
-                  </div>
-                </fieldset>
-
-                <div class="field">
-                  <label for="input-catatan">Catatan (opsional)</label>
-                  <span id="hint-catatan" class="hint">Detail toko, patungan, atau keterangan tambahan.</span>
-                  <input
-                    type="text"
-                    id="input-catatan"
-                    name="catatan"
-                    maxlength="200"
-                    enterkeyhint="done"
-                    autocomplete="off"
-                    placeholder="Contoh: Warung Bu Sari"
-                    aria-describedby="hint-catatan"
-                  >
-                </div>
-
-                <button type="submit" id="submit-expense-btn" class="btn btn-primary btn-full btn-lg">
-                  Simpan Pengeluaran
-                </button>
-              </form>
-            </section>
-
-            <div id="last-entry-strip" class="last-entry-strip" hidden>
-              <div class="last-entry-info">
-                <span class="last-entry-badge">Catatan Terakhir</span>
-                <p id="last-entry-text" class="last-entry-text"></p>
-              </div>
-              <button type="button" id="btn-last-open-stats" class="btn btn-ghost btn-sm">
-                Buka Data
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <!-- ================================================================
-             BAGIAN 2: STATISTIK HARIAN & BULANAN CEPAT + DATA LENGKAP
-             ================================================================ -->
-        <section id="panel-stats" class="tab-panel" role="tabpanel" aria-labelledby="tab-stats" hidden="until-found">
-          <div class="panel-inner panel-stats-inner">
-            <div class="stats-toolbar card">
-              <div class="stats-month-picker">
-                <label for="filter-month">Periode Statistik &amp; Data</label>
-                <div class="stats-month-controls">
-                  <input type="month" id="filter-month" name="month">
-                  <button type="button" id="btn-this-month" class="btn btn-secondary btn-sm" hidden>
-                    Bulan Ini
-                  </button>
-                </div>
-              </div>
-              <div class="stats-toolbar-actions">
-                <button type="button" id="btn-sync-now" class="btn btn-secondary btn-sm" hidden>
-                  Sinkronkan Ulang
-                </button>
-                <button type="button" id="btn-export-csv" class="btn btn-secondary btn-sm">
-                  Ekspor CSV
-                </button>
-              </div>
-            </div>
-
-            <section class="kpi-strip" aria-label="Statistik harian dan bulanan cepat">
-              <article class="kpi-card" data-tone="mint">
-                <span class="kpi-label">Hari Ini</span>
-                <strong id="kpi-today-amount" class="kpi-value tabular-nums">Rp0</strong>
-                <p id="kpi-today-meta" class="kpi-meta">0 transaksi hari ini</p>
-                <div id="budget-progress-wrap" class="budget-progress-wrap" hidden>
-                  <progress id="budget-progress" max="100" value="0"></progress>
-                  <span id="budget-progress-label" class="budget-progress-label tabular-nums">0% dari anggaran</span>
-                </div>
-              </article>
-
-              <article class="kpi-card" data-tone="lavender">
-                <span class="kpi-label">Total Bulan Dipilih</span>
-                <strong id="kpi-month-amount" class="kpi-value tabular-nums">Rp0</strong>
-                <p id="kpi-month-meta" class="kpi-meta">0 transaksi • rata-rata Rp0/hari</p>
-              </article>
-
-              <article class="kpi-card" data-tone="peach">
-                <span class="kpi-label">Kategori Terbesar</span>
-                <strong id="kpi-top-category" class="kpi-value">Belum ada data</strong>
-                <p id="kpi-top-category-meta" class="kpi-meta">0% dari total bulan ini</p>
-              </article>
-
-              <article class="kpi-card" data-tone="sky">
-                <span class="kpi-label">Transaksi Terbesar</span>
-                <strong id="kpi-max-tx" class="kpi-value tabular-nums">Rp0</strong>
-                <p id="kpi-max-tx-meta" class="kpi-meta">Belum ada transaksi bulan ini</p>
-              </article>
-            </section>
-
-            <div class="stats-charts-grid">
-              <section class="card insights-card" aria-labelledby="cat-chart-heading">
-                <div class="card-header">
-                  <h2 id="cat-chart-heading" class="card-title">Proporsi per Kategori</h2>
-                  <p id="insights-month-label" class="card-subtitle">Bulan aktif</p>
-                </div>
-                <ul id="category-breakdown" class="category-list" aria-live="polite"></ul>
-              </section>
-
-              <section class="card insights-card" aria-labelledby="trend-chart-heading">
-                <div class="card-header">
-                  <h2 id="trend-chart-heading" class="card-title">Tren 7 Hari Terakhir</h2>
-                  <p class="card-subtitle">Pola pengeluaran harian seminggu terakhir</p>
-                </div>
-                <div id="daily-trend" class="trend-chart" aria-label="Grafik pengeluaran 7 hari terakhir"></div>
-              </section>
-            </div>
-
-            <section class="card history-card" aria-labelledby="history-heading">
-              <div class="history-top">
-                <div>
-                  <h2 id="history-heading" class="card-title">Data Lengkap Pengeluaran</h2>
-                  <p id="history-summary-line" class="card-subtitle" role="status" aria-live="polite">
-                    Memuat transaksi...
-                  </p>
-                </div>
-              </div>
-
-              <search aria-label="Filter data pengeluaran">
-                <form id="filter-form" class="filter-bar">
-                  <div class="filter-field">
-                    <label for="filter-category">Kategori</label>
-                    <select id="filter-category" name="category">
-                      <option value="ALL">Semua Kategori</option>
-                      <option value="Makan & Minum">Makan &amp; Minum</option>
-                      <option value="Transportasi">Transportasi</option>
-                      <option value="Belanja Harian">Belanja Harian</option>
-                      <option value="Tagihan & Utilitas">Tagihan &amp; Utilitas</option>
-                      <option value="Kesehatan">Kesehatan</option>
-                      <option value="Hiburan">Hiburan</option>
-                      <option value="Pendidikan">Pendidikan</option>
-                      <option value="Lainnya">Lainnya</option>
-                    </select>
-                  </div>
-
-                  <div class="filter-field">
-                    <label for="filter-method">Metode</label>
-                    <select id="filter-method" name="method">
-                      <option value="ALL">Semua Metode</option>
-                      <option value="QRIS">QRIS</option>
-                      <option value="Tunai">Tunai</option>
-                      <option value="Transfer Bank">Transfer Bank</option>
-                      <option value="E-Wallet">E-Wallet</option>
-                      <option value="Kartu">Kartu</option>
-                    </select>
-                  </div>
-
-                  <div class="filter-field filter-search">
-                    <label for="filter-query">Cari Deskripsi / Catatan</label>
-                    <input
-                      type="search"
-                      id="filter-query"
-                      name="query"
-                      placeholder="Cari kata kunci..."
-                      autocorrect="off"
-                      autocapitalize="none"
-                      spellcheck="false"
-                    >
-                  </div>
-
-                  <div class="filter-field">
-                    <label for="filter-sort">Urutkan</label>
-                    <select id="filter-sort" name="sort">
-                      <option value="newest">Terbaru</option>
-                      <option value="oldest">Terlama</option>
-                      <option value="highest">Nominal Terbesar</option>
-                      <option value="lowest">Nominal Terkecil</option>
-                    </select>
-                  </div>
-                </form>
-              </search>
-
-              <div tabindex="0" role="region" aria-labelledby="history-table-caption" class="table-wrapper" id="table-region">
-                <table id="expense-table">
-                  <caption id="history-table-caption" class="visually-hidden">
-                    Daftar transaksi pengeluaran harian
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Tanggal</th>
-                      <th scope="col">Deskripsi &amp; Catatan</th>
-                      <th scope="col">Kategori</th>
-                      <th scope="col">Metode</th>
-                      <th scope="col" class="col-amount">Nominal</th>
-                      <th scope="col" class="col-actions">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody id="expense-tbody"></tbody>
-                </table>
-              </div>
-
-              <div id="empty-state" class="empty-state" hidden>
-                <p id="empty-state-message" class="empty-state-title">Belum ada pengeluaran pada filter ini.</p>
-                <p class="empty-state-desc">Catat pengeluaran di tab Input Cepat, atau coba isi data contoh di Mode Lokal.</p>
-                <button type="button" id="btn-seed-demo" class="btn btn-secondary btn-sm">
-                  Isi 5 Data Contoh (Lokal)
-                </button>
-              </div>
-            </section>
-          </div>
-        </section>
+        <button type="button" id="btn-export-csv" class="btn btn-secondary btn-sm">
+          Ekspor CSV
+        </button>
       </div>
+    </section>
+
+    <!-- ================================================================
+         2. HERO OVERVIEW CARD
+         ================================================================ -->
+    <section class="hero-card" aria-labelledby="dashboard-heading">
+      <div class="hero-main">
+        <p id="hero-eyebrow" class="hero-eyebrow">Ringkasan Bulan Aktif</p>
+        <h1 id="dashboard-heading" class="hero-heading">Pengeluaran Bulan Ini</h1>
+        <div class="hero-figure-row">
+          <strong id="hero-total-amount" class="hero-amount tabular-nums">Rp0</strong>
+          <span id="hero-delta-chip" class="delta-chip" data-trend="neutral" hidden></span>
+        </div>
+        <p id="hero-subline" class="hero-subline">0 transaksi • rata-rata Rp0/hari</p>
+      </div>
+
+      <div class="hero-side">
+        <div id="hero-side-card" class="hero-mini-panel">
+          <div class="hero-mini-head">
+            <span id="hero-side-label" class="hero-mini-label">Hari Ini</span>
+            <span id="hero-side-count" class="hero-mini-meta tabular-nums">0 transaksi</span>
+          </div>
+          <strong id="hero-side-value" class="hero-mini-value tabular-nums">Rp0</strong>
+          <div id="budget-progress-wrap" class="budget-progress-wrap" hidden>
+            <div class="budget-track" aria-hidden="true">
+              <div id="budget-progress-fill" class="budget-fill"></div>
+            </div>
+            <span id="budget-progress-label" class="budget-progress-label tabular-nums">0% dari anggaran</span>
+          </div>
+          <p id="hero-side-foot" class="hero-mini-foot">Belum ada batas anggaran harian</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         3. 4 KARTU KPI PASTEL (ADAPTIF BULAN INI vs KESELURUHAN)
+         ================================================================ -->
+    <section class="kpi-grid" aria-label="Ringkasan metrik utama">
+      <article class="kpi-card" data-tone="mint">
+        <span id="kpi-1-label" class="kpi-label">Rata-rata Harian</span>
+        <strong id="kpi-1-value" class="kpi-value tabular-nums">Rp0</strong>
+        <p id="kpi-1-meta" class="kpi-meta">Belum ada data</p>
+      </article>
+
+      <article class="kpi-card" data-tone="peach" id="kpi-card-top-cat" role="button" tabindex="0" aria-label="Filter berdasarkan kategori terbesar">
+        <span id="kpi-2-label" class="kpi-label">Kategori Terbesar</span>
+        <strong id="kpi-2-value" class="kpi-value">Belum ada data</strong>
+        <p id="kpi-2-meta" class="kpi-meta">0% dari total</p>
+      </article>
+
+      <article class="kpi-card" data-tone="lavender" id="kpi-card-3">
+        <span id="kpi-3-label" class="kpi-label">Metode Terbanyak</span>
+        <strong id="kpi-3-value" class="kpi-value">Belum ada data</strong>
+        <p id="kpi-3-meta" class="kpi-meta">0 transaksi</p>
+      </article>
+
+      <article class="kpi-card" data-tone="sky">
+        <span id="kpi-4-label" class="kpi-label">Transaksi Terbesar</span>
+        <strong id="kpi-4-value" class="kpi-value tabular-nums">Rp0</strong>
+        <p id="kpi-4-meta" class="kpi-meta">Belum ada transaksi</p>
+      </article>
+    </section>
+
+    <!-- ================================================================
+         4. GRAFIK INTERAKTIF UTAMA (DONUT KATEGORI & TREN WAKTU)
+         ================================================================ -->
+    <div class="charts-grid">
+      <section class="card chart-card" aria-labelledby="cat-chart-heading">
+        <div class="card-header-row">
+          <div>
+            <h2 id="cat-chart-heading" class="card-title">Proporsi per Kategori</h2>
+            <p id="insights-period-label" class="card-subtitle">Klik kategori untuk memfilter data</p>
+          </div>
+          <button type="button" id="btn-clear-cat" class="btn-chip-clear" hidden>
+            Reset Kategori
+          </button>
+        </div>
+
+        <div class="donut-layout">
+          <div class="donut-stage" id="donut-stage">
+            <svg id="category-donut" class="donut-svg" viewBox="0 0 220 220" role="img" aria-label="Grafik donat proporsi pengeluaran per kategori"></svg>
+            <div class="donut-center" aria-live="polite">
+              <span id="donut-center-label" class="donut-center-label">Total</span>
+              <strong id="donut-center-value" class="donut-center-value tabular-nums">Rp0</strong>
+              <span id="donut-center-sub" class="donut-center-sub">0 transaksi</span>
+            </div>
+          </div>
+          <ul id="category-breakdown" class="category-list" aria-live="polite"></ul>
+        </div>
+      </section>
+
+      <section class="card chart-card" aria-labelledby="trend-chart-heading">
+        <div class="card-header-row">
+          <div>
+            <h2 id="trend-chart-heading" class="card-title">Tren Pengeluaran</h2>
+            <p id="trend-chart-subtitle" class="card-subtitle">Ketuk batang grafik untuk lihat detail atau filter</p>
+          </div>
+          <div id="trend-mode-toggle" class="mini-segmented" role="group" aria-label="Rentang grafik tren">
+            <button type="button" class="mini-seg-btn" data-trend-mode="daily" aria-pressed="true">Harian</button>
+            <button type="button" class="mini-seg-btn" data-trend-mode="7days" aria-pressed="false">7 Hari</button>
+          </div>
+        </div>
+
+        <div id="trend-callout" class="trend-callout" aria-live="polite">
+          <span id="trend-callout-text">Ketuk batang grafik untuk melihat rincian harian</span>
+          <button type="button" id="btn-trend-action" class="btn-chip-clear" hidden></button>
+        </div>
+
+        <div class="trend-scroll">
+          <div id="trend-chart" class="trend-chart" role="list" aria-label="Grafik batang tren pengeluaran"></div>
+        </div>
+      </section>
     </div>
+
+    <!-- ================================================================
+         5. BREAKDOWN METODE PEMBAYARAN & MERCHANT TERATAS
+         ================================================================ -->
+    <div class="charts-grid charts-grid-secondary">
+      <section class="card chart-card" aria-labelledby="method-heading">
+        <div class="card-header-row">
+          <div>
+            <h2 id="method-heading" class="card-title">Metode Pembayaran</h2>
+            <p class="card-subtitle">Ketuk metode untuk menyaring riwayat transaksi</p>
+          </div>
+        </div>
+        <div id="method-meter" class="stacked-meter" aria-hidden="true"></div>
+        <ul id="method-breakdown" class="method-list" aria-live="polite"></ul>
+      </section>
+
+      <section class="card chart-card" aria-labelledby="merchant-heading">
+        <div class="card-header-row">
+          <div>
+            <h2 id="merchant-heading" class="card-title">Pos &amp; Merchant Teratas</h2>
+            <p class="card-subtitle">Pengeluaran terbesar berdasarkan deskripsi</p>
+          </div>
+        </div>
+        <ul id="merchant-breakdown" class="merchant-list" aria-live="polite"></ul>
+      </section>
+    </div>
+
+    <!-- ================================================================
+         6. RIWAYAT TRANSAKSI INTERAKTIF & FILTER
+         ================================================================ -->
+    <section class="card history-card" aria-labelledby="history-heading">
+      <div class="history-top">
+        <div>
+          <h2 id="history-heading" class="card-title">Riwayat Transaksi</h2>
+          <p id="history-summary-line" class="card-subtitle" role="status" aria-live="polite">
+            Memuat transaksi...
+          </p>
+        </div>
+      </div>
+
+      <div id="active-filter-chips" class="active-chips" hidden aria-label="Filter aktif"></div>
+
+      <search aria-label="Filter data pengeluaran">
+        <form id="filter-form" class="filter-bar">
+          <div class="filter-field">
+            <label for="filter-category">Kategori</label>
+            <select id="filter-category" name="category">
+              <option value="ALL">Semua Kategori</option>
+              <option value="Makan & Minum">Makan &amp; Minum</option>
+              <option value="Transportasi">Transportasi</option>
+              <option value="Belanja Harian">Belanja Harian</option>
+              <option value="Tagihan & Utilitas">Tagihan &amp; Utilitas</option>
+              <option value="Kesehatan">Kesehatan</option>
+              <option value="Hiburan">Hiburan</option>
+              <option value="Pendidikan">Pendidikan</option>
+              <option value="Lainnya">Lainnya</option>
+            </select>
+          </div>
+
+          <div class="filter-field">
+            <label for="filter-method">Metode</label>
+            <select id="filter-method" name="method">
+              <option value="ALL">Semua Metode</option>
+              <option value="QRIS">QRIS</option>
+              <option value="E-Wallet">E-Wallet</option>
+              <option value="Transfer Bank">Transfer Bank</option>
+              <option value="Tunai">Tunai</option>
+              <option value="Kartu">Kartu</option>
+            </select>
+          </div>
+
+          <div class="filter-field filter-search">
+            <label for="filter-query">Cari Merchant / Catatan</label>
+            <input
+              type="search"
+              id="filter-query"
+              name="query"
+              placeholder="Cari kopi, GoFood, QRIS..."
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            >
+          </div>
+
+          <div class="filter-field">
+            <label for="filter-sort">Urutkan</label>
+            <select id="filter-sort" name="sort">
+              <option value="newest">Terbaru</option>
+              <option value="oldest">Terlama</option>
+              <option value="highest">Nominal Terbesar</option>
+              <option value="lowest">Nominal Terkecil</option>
+            </select>
+          </div>
+        </form>
+      </search>
+
+      <div tabindex="0" role="region" aria-labelledby="history-table-caption" class="table-wrapper" id="table-region">
+        <table id="expense-table">
+          <caption id="history-table-caption" class="visually-hidden">
+            Daftar transaksi pengeluaran
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Tanggal</th>
+              <th scope="col">Deskripsi &amp; Catatan</th>
+              <th scope="col">Kategori</th>
+              <th scope="col">Metode</th>
+              <th scope="col" class="col-amount">Nominal</th>
+              <th scope="col" class="col-actions">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="expense-tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="empty-state" class="empty-state" hidden>
+        <p id="empty-state-message" class="empty-state-title">Belum ada data pengeluaran pada periode ini.</p>
+        <p id="empty-state-desc" class="empty-state-desc">
+          Hubungkan Google Sheets &amp; Auto-QRIS di menu Panduan, atau coba isi data contoh 3 bulan di Mode Lokal.
+        </p>
+        <div class="empty-state-actions">
+          <button type="button" id="btn-seed-demo" class="btn btn-primary btn-sm">
+            Isi Data Contoh (3 Bulan)
+          </button>
+          <button type="button" id="btn-empty-reset-filter" class="btn btn-secondary btn-sm" hidden>
+            Reset Filter
+          </button>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- Modal Pengaturan Google Sheets & Tema -->
   <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
     <div class="dialog-header">
-      <h1 id="settings-title" class="dialog-title">Pengaturan Google Sheets &amp; Tema</h1>
+      <h2 id="settings-title" class="dialog-title">Pengaturan Google Sheets &amp; Tema</h2>
       <button type="button" class="btn-icon" command="close" commandfor="settings-dialog" aria-label="Tutup pengaturan">
         ✕
       </button>
@@ -511,16 +445,16 @@
         <legend>Tema Tampilan</legend>
         <div class="theme-options">
           <label class="theme-option">
-            <input type="radio" name="themeMode" value="system" checked>
-            <span id="theme-system-label">Sistem (saat ini Pastel Terang)</span>
+            <input type="radio" name="themeMode" value="light" checked>
+            <span>Pastel Terang (Bawaan)</span>
           </label>
           <label class="theme-option">
-            <input type="radio" name="themeMode" value="light">
-            <span>Pastel Terang</span>
+            <input type="radio" name="themeMode" value="system">
+            <span id="theme-system-label">Ikuti Sistem</span>
           </label>
           <label class="theme-option">
             <input type="radio" name="themeMode" value="dark">
-            <span>Hitam AMOLED</span>
+            <span>Gelap Lembut</span>
           </label>
         </div>
       </fieldset>
@@ -547,7 +481,7 @@
   <!-- Modal Edit Pengeluaran -->
   <dialog id="edit-dialog" closedby="closerequest" aria-labelledby="edit-title">
     <div class="dialog-header">
-      <h1 id="edit-title" class="dialog-title">Edit Pengeluaran</h1>
+      <h2 id="edit-title" class="dialog-title">Edit Transaksi</h2>
       <button type="button" class="btn-icon" command="close" commandfor="edit-dialog" aria-label="Tutup dialog edit">
         ✕
       </button>
@@ -691,13 +625,13 @@
   <!-- Modal Konfirmasi Hapus -->
   <dialog id="delete-dialog" closedby="closerequest" aria-labelledby="delete-title">
     <div class="dialog-header">
-      <h1 id="delete-title" class="dialog-title">Hapus Pengeluaran Ini?</h1>
+      <h2 id="delete-title" class="dialog-title">Hapus Transaksi Ini?</h2>
     </div>
     <div class="dialog-body">
       <p id="delete-summary" class="delete-summary">Transaksi yang dihapus tidak dapat dikembalikan.</p>
       <form method="dialog" class="dialog-actions">
         <button type="submit" value="cancel" autofocus class="btn btn-secondary">Batal</button>
-        <button type="submit" value="delete" class="btn btn-danger">Hapus Pengeluaran</button>
+        <button type="submit" value="delete" class="btn btn-danger">Hapus Transaksi</button>
       </form>
     </div>
   </dialog>
@@ -705,7 +639,7 @@
   <!-- Modal Panduan Setup, Auto-QRIS & Hosting Gratis -->
   <dialog id="guide-dialog" closedby="any" aria-labelledby="guide-title">
     <div class="dialog-header">
-      <h1 id="guide-title" class="dialog-title">Panduan Google Sheets, Auto-QRIS &amp; Hosting</h1>
+      <h2 id="guide-title" class="dialog-title">Panduan Google Sheets, Auto-QRIS &amp; Hosting</h2>
       <button type="button" class="btn-icon" command="close" commandfor="guide-dialog" aria-label="Tutup panduan">
         ✕
       </button>
@@ -713,7 +647,7 @@
 
     <div class="dialog-body guide-content">
       <section class="guide-section">
-        <h2>1. Hubungkan ke Google Spreadsheets (Rp 0)</h2>
+        <h3>1. Hubungkan ke Google Spreadsheets (Rp 0)</h3>
         <ol class="guide-steps">
           <li>Buat Google Spreadsheet baru di Google Drive Anda.</li>
           <li>Buka menu <strong>Extensions → Apps Script</strong>.</li>
@@ -732,7 +666,7 @@
       </section>
 
       <section class="guide-section" id="guide-auto-qris">
-        <h2>2. Auto-Catat QRIS dari Notifikasi Android (MacroDroid)</h2>
+        <h3>2. Auto-Catat QRIS dari Notifikasi Android (MacroDroid)</h3>
         <p class="guide-intro">
           Tangkap notifikasi pembayaran QRIS secara real-time dari GoPay, OVO, DANA, ShopeePay, myBCA, Livin', BRImo, SeaBank, Jago, blu, dan lainnya langsung ke Google Sheets.
         </p>
@@ -851,18 +785,18 @@
       </section>
 
       <section class="guide-section">
-        <h2>3. Pilihan Hosting Gratis Permanen</h2>
+        <h3>3. Pilihan Hosting Gratis Permanen</h3>
         <div class="hosting-grid">
           <div class="hosting-card">
-            <h3>GitHub Pages</h3>
+            <h4>GitHub Pages</h4>
             <p>Unggah folder proyek ini ke repositori GitHub, aktifkan Pages di <em>Settings → Pages</em>. File <code>.nojekyll</code> sudah disiapkan.</p>
           </div>
           <div class="hosting-card">
-            <h3>Cloudflare Pages</h3>
+            <h4>Cloudflare Pages</h4>
             <p>Hubungkan repo GitHub atau unggah folder langsung (<em>Direct Upload</em>) dengan bandwidth tanpa batas dan HTTPS gratis.</p>
           </div>
           <div class="hosting-card">
-            <h3>Netlify Drop</h3>
+            <h4>Netlify Drop</h4>
             <p>Seret folder proyek ke <em>app.netlify.com/drop</em> untuk langsung online dalam hitungan detik tanpa perlu setup Git.</p>
           </div>
         </div>
