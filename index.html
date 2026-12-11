@@ -702,10 +702,10 @@
     </div>
   </dialog>
 
-  <!-- Modal Panduan Setup & Hosting Gratis -->
+  <!-- Modal Panduan Setup, Auto-QRIS & Hosting Gratis -->
   <dialog id="guide-dialog" closedby="any" aria-labelledby="guide-title">
     <div class="dialog-header">
-      <h1 id="guide-title" class="dialog-title">Panduan Konek Google Sheets &amp; Hosting Gratis</h1>
+      <h1 id="guide-title" class="dialog-title">Panduan Google Sheets, Auto-QRIS &amp; Hosting</h1>
       <button type="button" class="btn-icon" command="close" commandfor="guide-dialog" aria-label="Tutup panduan">
         ✕
       </button>
@@ -731,8 +731,127 @@
         </div>
       </section>
 
+      <section class="guide-section" id="guide-auto-qris">
+        <h2>2. Auto-Catat QRIS dari Notifikasi Android (MacroDroid)</h2>
+        <p class="guide-intro">
+          Tangkap notifikasi pembayaran QRIS secara real-time dari GoPay, OVO, DANA, ShopeePay, myBCA, Livin', BRImo, SeaBank, Jago, blu, dan lainnya langsung ke Google Sheets.
+        </p>
+
+        <ol class="guide-steps">
+          <li>Pastikan <code>Code.gs</code> terbaru (<code>v1.1.0+</code>) sudah ditempel &amp; di-deploy <strong>New version</strong> (<em>Deploy → Manage deployments → Edit</em>), lalu URL &amp; Token sudah disimpan di <strong>Pengaturan</strong>.</li>
+          <li>Pasang aplikasi gratis <strong>MacroDroid</strong> di Android dan aktifkan izin <strong>Akses Notifikasi</strong> (<em>Notification Access</em>).</li>
+          <li>Buat Macro baru → <strong>Trigger</strong>: <em>Device Events → Notification → Notification Received → Select Application(s)</em>, lalu centang aplikasi bank &amp; e-wallet Anda.</li>
+          <li>Tambahkan <strong>Action</strong>: <em>Web Interactions → HTTP Request</em> → Method <strong>POST</strong> → URL Web App Anda → isi tab <strong>Query Params</strong> berikut (otomatis <em>URL Encode</em>, aman untuk teks notifikasi panjang):</li>
+        </ol>
+
+        <div id="macrodroid-config-preview" class="guide-code-box">
+          <div class="guide-endpoint-row">
+            <span class="guide-endpoint-label">URL Web App (POST):</span>
+            <code id="macrodroid-endpoint-text" class="guide-endpoint-url">https://script.google.com/macros/s/.../exec</code>
+          </div>
+          <div class="guide-params-wrap">
+            <table class="guide-params-table">
+              <thead>
+                <tr>
+                  <th scope="col">Param (Key)</th>
+                  <th scope="col">Value di MacroDroid</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>action</code></td>
+                  <td><code>ingest_notification</code></td>
+                </tr>
+                <tr>
+                  <td><code>token</code></td>
+                  <td><code id="macrodroid-token-hint">GANTI_TOKEN_RAHASIA_ANDA</code></td>
+                </tr>
+                <tr>
+                  <td><code>app</code></td>
+                  <td><code>[not_app_name]</code></td>
+                </tr>
+                <tr>
+                  <td><code>title</code></td>
+                  <td><code>[not_title]</code></td>
+                </tr>
+                <tr>
+                  <td><code>text</code></td>
+                  <td><code>[notification]</code></td>
+                </tr>
+                <tr>
+                  <td><code>bigText</code></td>
+                  <td><code>[not_text_big]</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="guide-copy-row">
+          <button type="button" id="btn-copy-macrodroid" class="btn btn-secondary btn-sm">
+            Salin Ringkasan MacroDroid
+          </button>
+          <button type="button" id="btn-copy-tasker-json" class="btn btn-secondary btn-sm">
+            Salin Template JSON (Tasker / Automate)
+          </button>
+          <span id="guide-qris-copy-status" role="status" aria-live="polite" class="inline-status"></span>
+        </div>
+
+        <details class="qris-simulator">
+          <summary>Uji Parser Notifikasi QRIS (Simulator)</summary>
+          <div class="qris-sim-body">
+            <p class="hint">Pilih contoh notifikasi di bawah atau tempel teks notifikasi asli dari HP untuk menguji hasil ekstraksi.</p>
+
+            <div class="sim-presets" role="group" aria-label="Contoh notifikasi pembayaran QRIS">
+              <button type="button" class="chip-btn" data-sim-preset="mybca">myBCA</button>
+              <button type="button" class="chip-btn" data-sim-preset="gopay">GoPay</button>
+              <button type="button" class="chip-btn" data-sim-preset="livin">Livin'</button>
+              <button type="button" class="chip-btn" data-sim-preset="shopeepay">ShopeePay</button>
+              <button type="button" class="chip-btn" data-sim-preset="jago">Jago (EN)</button>
+              <button type="button" class="chip-btn" data-sim-preset="promo">Promo (Abaikan)</button>
+            </div>
+
+            <div class="sim-grid">
+              <div class="field">
+                <label for="sim-app">Nama Aplikasi</label>
+                <input type="text" id="sim-app" placeholder="Contoh: myBCA / GoPay" autocomplete="off">
+              </div>
+              <div class="field">
+                <label for="sim-title">Judul Notifikasi</label>
+                <input type="text" id="sim-title" placeholder="Contoh: Pembayaran QRIS Berhasil" autocomplete="off">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="sim-text">Isi Notifikasi</label>
+              <textarea id="sim-text" rows="2" placeholder="Contoh: Pembayaran QRIS di KOPI KENANGAN sebesar Rp 25.000 berhasil."></textarea>
+            </div>
+
+            <div class="field">
+              <label for="sim-filter-mode">Mode Filter</label>
+              <select id="sim-filter-mode">
+                <option value="qris_smart" selected>Pintar — QRIS &amp; bayar merchant (Disarankan)</option>
+                <option value="qris_only">Ketat — Hanya teks mengandung "QRIS"</option>
+                <option value="all_expenses">Semua Pengeluaran (termasuk Transfer/VA)</option>
+              </select>
+            </div>
+
+            <div class="guide-copy-row">
+              <button type="button" id="btn-sim-preview" class="btn btn-secondary btn-sm">
+                Uji Parsing
+              </button>
+              <button type="button" id="btn-sim-send" class="btn btn-primary btn-sm">
+                Kirim Tes &amp; Simpan
+              </button>
+            </div>
+
+            <div id="sim-result" class="sim-result" role="status" aria-live="polite" hidden></div>
+          </div>
+        </details>
+      </section>
+
       <section class="guide-section">
-        <h2>2. Pilihan Hosting Gratis Permanen</h2>
+        <h2>3. Pilihan Hosting Gratis Permanen</h2>
         <div class="hosting-grid">
           <div class="hosting-card">
             <h3>GitHub Pages</h3>

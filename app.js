@@ -36,6 +36,7 @@ const state = {
     sort: 'newest',
   },
   isSyncing: false,
+  lastSyncedAt: 0,
   pendingDeleteItem: null,
   cachedGasCode: null,
   activeToasts: [],
@@ -914,6 +915,14 @@ const SheetsClient = {
   remove(webAppUrl, token, id) {
     return this.requestPost(webAppUrl, { action: 'delete', token, id });
   },
+
+  ingestNotification(webAppUrl, token, payload) {
+    return this.requestPost(webAppUrl, {
+      action: 'ingest_notification',
+      token,
+      ...payload,
+    });
+  },
 };
 
 /* ==========================================================================
@@ -1271,6 +1280,7 @@ async function syncFromSheets({ silent = false } = {}) {
   try {
     const res = await SheetsClient.list(state.config.webAppUrl, state.config.token);
     state.items = Array.isArray(res.items) ? res.items : [];
+    state.lastSyncedAt = Date.now();
     setConnectionBadge('sheets', 'Terhubung Google Sheets');
     renderDashboard();
     if (!silent) {
@@ -1375,6 +1385,273 @@ function setDialogStatus(el, tone, message) {
   el.hidden = false;
   el.dataset.tone = tone;
   el.textContent = message;
+}
+
+const SIM_PRESETS = Object.freeze({
+  mybca: {
+    app: 'myBCA',
+    title: 'Pembayaran QRIS Berhasil',
+    text: 'Pembayaran QRIS di KOPI KENANGAN sebesar Rp 25.000,00 berhasil pada 11/12/2026. Ref: 20261211001',
+  },
+  gopay: {
+    app: 'GoPay',
+    title: 'Pembayaran berhasil!',
+    text: 'Pembayaran Rp28.000 di MIE GACOAN berhasil. Sisa saldo Rp540.000',
+  },
+  livin: {
+    app: "Livin' by Mandiri",
+    title: 'Transaksi QRIS Sukses',
+    text: 'Pembayaran QRIS Rp 42.000 ke INDOMARET SUDIRMAN berhasil. No. Ref: 99887766',
+  },
+  shopeepay: {
+    app: 'ShopeePay',
+    title: 'Pembayaran Berhasil',
+    text: 'Pembayaran sebesar Rp 18.000 di MIXUE ICE CREAM via QRIS berhasil.',
+  },
+  jago: {
+    app: 'Bank Jago',
+    title: 'QRIS Payment Successful',
+    text: 'QRIS payment of IDR 65,000.00 at Starbucks was successful.',
+  },
+  promo: {
+    app: 'DANA',
+    title: 'Promo Spesial QRIS!',
+    text: 'Diskon hingga Rp 25.000 bayar pakai QRIS sekarang! Klaim voucher.',
+  },
+});
+
+function parseIdrNumberPreview(rawNum) {
+  const s = String(rawNum || '').trim().replace(/[.,]+$/, '');
+  if (!s) return NaN;
+
+  let val = NaN;
+  if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) {
+    val = Math.round(Number(s.replace(/\./g, '').replace(',', '.')));
+  } else if (/^\d{1,3}(,\d{3})+\.\d{1,2}$/.test(s)) {
+    val = Math.round(Number(s.replace(/,/g, '')));
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+    val = Number.parseInt(s.replace(/\./g, ''), 10);
+  } else if (/^\d{1,3}(,\d{3})+$/.test(s)) {
+    val = Number.parseInt(s.replace(/,/g, ''), 10);
+  } else if (/^\d+[.,]\d{1,2}$/.test(s)) {
+    val = Math.round(Number(s.replace(',', '.')));
+  } else if (s.includes('.') && s.includes(',')) {
+    const decIdx = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
+    const tail = s.slice(decIdx + 1);
+    if (tail.length >= 1 && tail.length <= 2) {
+      val = Math.round(Number(`${s.slice(0, decIdx).replace(/[.,]/g, '')}.${tail}`));
+    } else {
+      val = Number.parseInt(s.replace(/[.,]/g, ''), 10);
+    }
+  } else if (s.includes('.') || s.includes(',')) {
+    val = Number.parseInt(s.replace(/[.,]/g, ''), 10);
+  } else {
+    val = Number.parseInt(s, 10);
+  }
+
+  return Number.isFinite(val) && val >= 1 && val <= 1_000_000_000_000 ? val : NaN;
+}
+
+function parseNotificationPreview({ app = '', title = '', text = '', filterMode = 'qris_smart' } = {}) {
+  const cleanApp = String(app || '').trim();
+  const cleanTitle = String(title || '').trim();
+  const cleanBody = String(text || '').trim();
+  const rawContext = [cleanTitle, cleanBody].filter(Boolean).join('\n').trim();
+
+  if (!rawContext) {
+    return { matched: false, reason: 'Teks notifikasi kosong.' };
+  }
+
+  if (/\b(?:kode\s*otp|\botp\b|kode\s+verifikasi|verification\s+code|login\s+berhasil|perangkat\s+baru)\b/i.test(rawContext)) {
+    return { matched: false, reason: 'Notifikasi OTP/keamanan diabaikan.' };
+  }
+
+  if (/\b(?:gagal|dibatalkan|batal|ditolak|kadaluarsa|kedaluwarsa|expired|menunggu\s+pembayaran|waiting\s+for\s+payment|pending|belum\s+dibayar|unpaid|failed|cancelled|canceled|declined|unsuccessful|tidak\s+berhasil)\b/i.test(rawContext)) {
+    return { matched: false, reason: 'Status pembayaran gagal/pending/dibatalkan.' };
+  }
+
+  const hasCompletedCue = /\b(?:berhasil|sukses|selesai|successful|successfully|succeeded|completed|paid|terpotong|terdebet|terdebit|didebet)\b/i.test(rawContext);
+  const isPromoPhrase = /\b(?:diskon\s+hingga|hemat\s+hingga|klaim\s+sekarang|gunakan\s+voucher|kode\s+promo|gratis\s+ongkir|menangkan|raih\s+hadiah|promo\s+spesial)\b/i.test(rawContext);
+  if (isPromoPhrase || (/\b(?:promo|voucher|kupon)\b/i.test(rawContext) && !hasCompletedCue)) {
+    return { matched: false, reason: 'Notifikasi promo/marketing diabaikan.' };
+  }
+
+  const hasQrisCue = /\b(?:qris|qr\s*payment|bayar\s*qr|scan\s*qr|qr\s*code)\b/i.test(rawContext);
+  if (/\b(?:top[\s\-]*up|isi\s+saldo|pengisian\s+saldo)\b/i.test(rawContext) && !hasQrisCue) {
+    return { matched: false, reason: 'Notifikasi top-up/isi saldo diabaikan.' };
+  }
+
+  if (/\b(?:terima\s+dana|dana\s+masuk|uang\s+masuk|saldo\s+masuk|kamu\s+menerima|anda\s+menerima|menerima\s+transfer|menerima\s+pembayaran|transfer\s+masuk|uang\s+diterima|dana\s+diterima|pembayaran\s+diterima|you\s+received|credited\s+to|incoming\s+transfer|pencairan|refund|pengembalian\s+dana)\b/i.test(rawContext)) {
+    return { matched: false, reason: 'Notifikasi dana masuk/refund diabaikan.' };
+  }
+
+  const hasStrongOutgoing =
+    /\b(?:pembayaran(?:\s+qris)?|bayar(?:\s+qris)?|membayar|transaksi\s+qris|qris\s+payment|payment\s+of|paid\s+(?:rp|idr)|saldo\s+terpotong|terdebet|terdebit|didebet)\b/i.test(rawContext);
+  if (/\b(?:cashback|bonus\s+saldo)\b/i.test(rawContext) && !hasStrongOutgoing) {
+    return { matched: false, reason: 'Notifikasi cashback/bonus diabaikan.' };
+  }
+
+  const candidates = [];
+  for (const m of rawContext.matchAll(/(?:rp\.?|idr)\s*([0-9][0-9.,]*)/gi)) {
+    const val = parseIdrNumberPreview(m[1]);
+    if (Number.isFinite(val)) candidates.push({ val, index: m.index });
+  }
+  if (candidates.length === 0) {
+    for (const m of rawContext.matchAll(/\b([1-9][0-9.,]*)\s*(?:idr|rupiah)\b/gi)) {
+      const val = parseIdrNumberPreview(m[1]);
+      if (Number.isFinite(val)) candidates.push({ val, index: m.index });
+    }
+  }
+
+  let best = null;
+  for (const cand of candidates) {
+    const before = rawContext.slice(Math.max(0, cand.index - 45), cand.index).toLowerCase();
+    let score = 0;
+    if (/(?:sisa\s+saldo|saldo\s+(?:[a-z0-9_]+\s+)?(?:akhir|tersisa|sekarang|anda|utama|tersedia|saat\s+ini)|tersisa|remaining\s+balance|ending\s+balance|current\s+balance|available\s+balance)/i.test(before)) {
+      score -= 25;
+    }
+    if (/(?:cashback|diskon|potongan|hemat|voucher|bonus|poin|point|biaya\s+admin|admin\s+fee)/i.test(before.slice(-28))) {
+      score -= 20;
+    }
+    if (/(?:sebesar|senilai|nominal|total|bayar|pembayaran|transaksi|qris|terpotong|terdebet|terdebit|didebet|paid|payment|amount|of)/i.test(before.slice(-35))) {
+      score += 10;
+    }
+    if (!best || score > best.score) best = { val: cand.val, score };
+  }
+  const nominal = best && best.score >= 0 ? best.val : NaN;
+  if (!Number.isFinite(nominal)) {
+    return { matched: false, reason: 'Nominal Rupiah pembayaran tidak ditemukan.' };
+  }
+
+  const hasOutgoingCue =
+    hasStrongOutgoing ||
+    /\b(?:pembayaran|bayar|transaksi\s+berhasil|payment\s+successful|paid|terpotong|terdebet|terdebit|didebet|purchase|belanja)\b/i.test(rawContext);
+  const hasNonQrisCue =
+    /\b(?:transfer\s+ke\s+rekening|transfer\s+antar|virtual\s+account|\bva\b|bi-?fast|skn|rtgs|tarik\s+tunai|setor\s+tunai|\batm\b|auto\s*debit|kartu\s+kredit|credit\s+card)\b/i.test(rawContext);
+
+  const mode = String(filterMode || 'qris_smart').trim().toLowerCase();
+  let metode = 'QRIS';
+  if (mode === 'qris_only') {
+    if (!hasQrisCue) {
+      return { matched: false, reason: 'Mode qris_only: kata kunci QRIS tidak ditemukan.' };
+    }
+  } else if (mode === 'all_expenses') {
+    if (!hasQrisCue && !hasOutgoingCue && !/\btransfer\b/i.test(rawContext)) {
+      return { matched: false, reason: 'Bukan notifikasi pengeluaran yang terverifikasi.' };
+    }
+    if (!hasQrisCue) {
+      if (/\b(?:transfer|virtual\s+account|\bva\b|bi-?fast|skn|rtgs)\b/i.test(rawContext)) metode = 'Transfer Bank';
+      else if (/\b(?:kartu\s+kredit|kartu\s+debit|credit\s+card|debit\s+card)\b/i.test(rawContext)) metode = 'Kartu';
+      else if (/gopay|ovo|dana|shopeepay|linkaja|astrapay|i\.?saku|sakuku/i.test(cleanApp)) metode = 'E-Wallet';
+    }
+  } else if (!hasQrisCue && !(hasOutgoingCue && !hasNonQrisCue)) {
+    return { matched: false, reason: 'Bukan pembayaran QRIS (terdeteksi transfer/non-QRIS atau kurang sinyal pembayaran).' };
+  }
+
+  const acronyms = new Set([
+    'QRIS', 'SPBU', 'XXI', 'CGV', 'KFC', 'PLN', 'PDAM', 'BPJS', 'RSUD',
+    'BRI', 'BCA', 'BNI', 'BSI', 'OVO', 'ATM', 'KRL', 'MRT', 'LRT',
+    'ID', 'PT', 'CV', 'GM', 'K24', 'RS', 'JKT', 'BDG', 'SBY',
+  ]);
+  const cleanCandidate = (raw) => {
+    let s = String(raw || '').trim().split(/\s*[|\n•;!]|\.\s+/)[0].trim();
+    s = s.replace(
+      /\s+(?:telah\s+berhasil|sudah\s+berhasil|sukses\s+dilakukan|berhasil|sukses|selesai|telah|sudah|sebesar|senilai|nominal|dengan|menggunakan|pakai|via|melalui|pada\s+(?:tanggal|tgl|pukul|jam)|ref(?:\s*id)?|no\.?\s*ref|id\s*transaksi|sisa\s+saldo|saldo|was\s+successful|successfully|succeeded|completed|using|with|(?:rp\.?|idr)\s*[0-9])\b.*$/i,
+      '',
+    );
+    s = s.replace(/[\s,.\-–—:]+$/, '').replace(/^[\s:;\-–—•|,."']+|[\s:;\-–—•|,."']+$/g, '').trim();
+    if (!s || s.length < 2 || /^[0-9\s.,:/\-]+$/.test(s)) return '';
+    if (/^(?:qris|merchant|toko|penerima|rekening|aplikasi|saldo|tanggal|akun|dompet|pembayaran|transaksi|anda|kamu|berhasil|sukses)$/i.test(s)) {
+      return '';
+    }
+    if (s === s.toUpperCase() && /[A-Z]/.test(s) && s.length > 3) {
+      s = s
+        .split(/\s+/)
+        .map((w) => (acronyms.has(w.replace(/[^A-Z0-9]/g, '')) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
+        .join(' ');
+    }
+    return s.slice(0, 120);
+  };
+
+  let merchant = '';
+  for (const src of [cleanBody, cleanTitle]) {
+    if (!src) continue;
+    const labeled = /(?:merchant|toko|penerima|tujuan|nama\s+merchant)\s*[:\-]\s*([^\n|•;]+)/i.exec(src);
+    if (labeled) {
+      const cleaned = cleanCandidate(labeled[1]);
+      if (cleaned) {
+        merchant = cleaned;
+        break;
+      }
+    }
+  }
+  if (!merchant) {
+    for (const src of [cleanBody, cleanTitle]) {
+      if (!src) continue;
+      for (const m of src.matchAll(/\b(?:di|ke|pada|at|to)\s+/gi)) {
+        const rest = src.slice(m.index + m[0].length);
+        if (/^qris\s+(?:di|ke|pada|at|to)\b/i.test(rest)) continue;
+        const cleaned = cleanCandidate(rest);
+        if (cleaned) {
+          merchant = cleaned;
+          break;
+        }
+      }
+      if (merchant) break;
+    }
+  }
+  if (!merchant) {
+    merchant = metode === 'QRIS'
+      ? (cleanApp ? `Pembayaran QRIS (${cleanApp})` : 'Pembayaran QRIS')
+      : (cleanApp ? `Pembayaran (${cleanApp})` : 'Pembayaran Otomatis');
+  }
+
+  const catRules = [
+    ['Makan & Minum', /\b(?:kopi|coffee|cafe|kafe|resto|restaurant|warung|warteg|bakmi|mie|bakso|soto|sate|geprek|ayam|nasi|padang|sushi|ramen|boba|tea|teh|chatime|mixue|starbucks|janji\s*jiwa|kenangan|fore|tuku|point\s*coffee|kfc|mcd|mcdonald|burger|pizza|hokben|solaria|richeese|gacoan|kuliner|makan|minum|jajan|roti|bakery|snack|kantin|food)\b/i],
+    ['Transportasi', /\b(?:goride|gocar|grab|maxim|bluebird|taksi|taxi|ojek|spbu|pertamina|shell|bp|vivo|bensin|bbm|pertamax|pertalite|parkir|parking|tol|e-?toll|etoll|krl|commuter|mrt|lrt|transjakarta|kai|kereta|busway|travel|tiket|pesawat|bandara|bengkel|tambal\s*ban|servis\s*motor|cuci\s*mobil)\b/i],
+    ['Belanja Harian', /\b(?:indomaret|alfamart|alfamidi|superindo|hypermart|transmart|lotte|ranch\s*market|farmers|familymart|lawson|circle\s*k|minimarket|supermarket|swalayan|kelontong|sembako|sayur|buah|pasar|\bshopee\b|tokopedia|lazada|blibli|belanja|[a-z0-9]+mart)\b/i],
+    ['Tagihan & Utilitas', /\b(?:pln|listrik|token|pdam|air|bpjs|telkom|indihome|biznet|myrepublic|wifi|internet|pulsa|paket\s*data|telkomsel|indosat|\bxl\b|axis|smartfren|tagihan|iuran|pajak|pbb|asuransi)\b/i],
+    ['Kesehatan', /\b(?:apotek|apotik|kimia\s*farma|k24|century|guardian|watsons|klinik|puskesmas|rumah\s*sakit|\brs\b|rsud|dokter|gigi|halodoc|alodokter|obat|vitamin|prodia|kesehatan)\b/i],
+    ['Hiburan', /\b(?:xxi|cgv|cinepolis|bioskop|cinema|nonton|tiket\.com|traveloka|netflix|spotify|youtube|disney|vidio|game|steam|playstation|valorant|mobile\s*legends|karaoke|billiard|wisata|wahana|rekreasi|konser)\b/i],
+    ['Pendidikan', /\b(?:buku|gramedia|alat\s*tulis|atk|fotokopi|fotocopy|print|cetak|kursus|les|bimbel|ruangguru|udemy|coursera|sekolah|kampus|kuliah|spp|ukt|pendidikan)\b/i],
+  ];
+  let kategori = 'Lainnya';
+  for (const sample of [merchant, rawContext]) {
+    if (!sample) continue;
+    const hit = catRules.find(([, rx]) => rx.test(sample));
+    if (hit) {
+      kategori = hit[0];
+      break;
+    }
+  }
+
+  const refMatch = /(?:no\.?\s*ref(?:erensi)?|ref(?:erensi)?|rrn|id\s*transaksi|trx\s*id|transaction\s*id)\s*[:#\-]?\s*([A-Za-z0-9\-_]{5,40})/i.exec(rawContext);
+  const refId = refMatch ? refMatch[1].trim() : '';
+  const safeRef = refId.replace(/[^A-Za-z0-9_-]/g, '').toLowerCase();
+  const id = safeRef && safeRef.length <= 48 ? `qris-ref-${safeRef}` : createExpenseId();
+  const noteParts = [metode === 'QRIS' ? 'Auto QRIS' : 'Auto Notif'];
+  if (cleanApp) noteParts.push(cleanApp);
+  let catatan = noteParts.join(' • ');
+  if (refId) catatan += ` | Ref: ${refId}`;
+
+  return {
+    matched: true,
+    item: {
+      id,
+      tanggal: DateCal.todayIso(),
+      kategori,
+      deskripsi: merchant,
+      nominal,
+      metode,
+      catatan,
+    },
+    meta: {
+      app: cleanApp,
+      refId,
+      filterMode: mode,
+      matchedBy: hasQrisCue ? 'qris_keyword' : 'payment_cue',
+    },
+  };
 }
 
 function openEditDialog(item) {
@@ -1547,10 +1824,14 @@ function setupDialogs(syncAria) {
 
     try {
       const info = await SheetsClient.ping(url, token);
+      const versionTag = info.version ? `v${info.version}` : 'v1.0.0';
+      const qrisNote = info.supportsNotificationIngest
+        ? 'Auto-QRIS aktif.'
+        : 'Auto-QRIS belum aktif (perbarui & deploy New version Code.gs v1.1.0).';
       setDialogStatus(
         statusEl,
         'success',
-        `Terhubung ke "${info.spreadsheetName}" (sheet "${info.sheetName}", ${info.totalRows} baris data).`,
+        `Terhubung ke "${info.spreadsheetName}" (sheet "${info.sheetName}", ${info.totalRows} baris • ${versionTag} • ${qrisNote})`,
       );
     } catch (err) {
       setDialogStatus(statusEl, 'error', err.message || 'Koneksi gagal.');
@@ -1636,7 +1917,8 @@ function setupDialogs(syncAria) {
     );
   });
 
-  // 4. Guide dialog: salin kode Code.gs
+  // 4. Guide dialog: salin kode Code.gs, konfigurasi MacroDroid, dan Simulator QRIS
+  const guideDialog = document.getElementById('guide-dialog');
   const copyGasBtn = document.getElementById('btn-copy-gas');
   const copyGasStatus = document.getElementById('guide-copy-status');
   copyGasBtn.addEventListener('click', async () => {
@@ -1654,6 +1936,261 @@ function setupDialogs(syncAria) {
       copyGasStatus.textContent = 'Gagal menyalin otomatis. Buka file apps-script/Code.gs secara manual.';
     } finally {
       copyGasBtn.disabled = false;
+    }
+  });
+
+  const endpointTextEl = document.getElementById('macrodroid-endpoint-text');
+  const tokenHintEl = document.getElementById('macrodroid-token-hint');
+  const copyMacroBtn = document.getElementById('btn-copy-macrodroid');
+  const copyTaskerBtn = document.getElementById('btn-copy-tasker-json');
+  const qrisCopyStatus = document.getElementById('guide-qris-copy-status');
+
+  const updateMacrodroidPreview = () => {
+    if (endpointTextEl) {
+      endpointTextEl.textContent =
+        state.config.webAppUrl || 'https://script.google.com/macros/s/.../exec (atur di Pengaturan)';
+    }
+    if (tokenHintEl) {
+      tokenHintEl.textContent = state.config.token
+        ? '(gunakan Token Rahasia Anda di Pengaturan)'
+        : 'GANTI_TOKEN_RAHASIA_ANDA';
+    }
+  };
+
+  updateMacrodroidPreview();
+  if (guideDialog) {
+    const guideObserver = new MutationObserver(() => {
+      if (guideDialog.hasAttribute('open')) {
+        updateMacrodroidPreview();
+      }
+    });
+    guideObserver.observe(guideDialog, { attributes: true, attributeFilter: ['open'] });
+  }
+
+  copyMacroBtn?.addEventListener('click', async () => {
+    const targetUrl = state.config.webAppUrl || 'https://script.google.com/macros/s/DEPLOYMENT_ID/exec';
+    const summary = [
+      '=== Konfigurasi MacroDroid Auto-QRIS KasHarian ===',
+      'Trigger: Device Events -> Notification -> Notification Received (pilih aplikasi bank & e-wallet)',
+      'Action: Web Interactions -> HTTP Request',
+      'Method: POST',
+      `URL: ${targetUrl}`,
+      'Tab Query Params:',
+      '  action = ingest_notification',
+      '  token = <ISI_TOKEN_RAHASIA_ANDA>',
+      '  app = [not_app_name]',
+      '  title = [not_title]',
+      '  text = [notification]',
+      '  bigText = [not_text_big]',
+    ].join('\n');
+
+    try {
+      await navigator.clipboard.writeText(summary);
+      if (qrisCopyStatus) qrisCopyStatus.textContent = 'Ringkasan MacroDroid berhasil disalin!';
+    } catch {
+      if (qrisCopyStatus) qrisCopyStatus.textContent = 'Gagal menyalin ke clipboard.';
+    }
+  });
+
+  copyTaskerBtn?.addEventListener('click', async () => {
+    const jsonTemplate = JSON.stringify(
+      {
+        action: 'ingest_notification',
+        token: '<ISI_TOKEN_RAHASIA_ANDA>',
+        app: '%evtprm1',
+        title: '%evtprm2',
+        text: '%evtprm3',
+        filterMode: 'qris_smart',
+      },
+      null,
+      2,
+    );
+
+    try {
+      await navigator.clipboard.writeText(jsonTemplate);
+      if (qrisCopyStatus) qrisCopyStatus.textContent = 'Template JSON (Tasker/Automate) berhasil disalin!';
+    } catch {
+      if (qrisCopyStatus) qrisCopyStatus.textContent = 'Gagal menyalin template JSON.';
+    }
+  });
+
+  const simAppInput = document.getElementById('sim-app');
+  const simTitleInput = document.getElementById('sim-title');
+  const simTextInput = document.getElementById('sim-text');
+  const simModeSelect = document.getElementById('sim-filter-mode');
+  const simPreviewBtn = document.getElementById('btn-sim-preview');
+  const simSendBtn = document.getElementById('btn-sim-send');
+  const simResultEl = document.getElementById('sim-result');
+
+  const renderSimResult = (tone, lines) => {
+    if (!simResultEl) return;
+    if (!lines || lines.length === 0) {
+      simResultEl.hidden = true;
+      simResultEl.replaceChildren();
+      delete simResultEl.dataset.tone;
+      return;
+    }
+    simResultEl.hidden = false;
+    simResultEl.dataset.tone = tone;
+    const nodes = lines.map((line, idx) => {
+      const p = document.createElement('p');
+      if (idx === 0) p.className = 'sim-result-lead';
+      p.textContent = line;
+      return p;
+    });
+    simResultEl.replaceChildren(...nodes);
+  };
+
+  const readSimulatorInput = () => ({
+    app: simAppInput?.value.trim() || '',
+    title: simTitleInput?.value.trim() || '',
+    text: simTextInput?.value.trim() || '',
+    filterMode: simModeSelect?.value || 'qris_smart',
+  });
+
+  document.querySelectorAll('[data-sim-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const preset = SIM_PRESETS[btn.dataset.simPreset];
+      if (!preset) return;
+      if (simAppInput) simAppInput.value = preset.app;
+      if (simTitleInput) simTitleInput.value = preset.title;
+      if (simTextInput) simTextInput.value = preset.text;
+      renderSimResult('', []);
+    });
+  });
+
+  simPreviewBtn?.addEventListener('click', async () => {
+    const input = readSimulatorInput();
+    if (!input.title && !input.text) {
+      renderSimResult('info', ['Isi judul/isi notifikasi terlebih dahulu atau klik salah satu contoh di atas.']);
+      return;
+    }
+
+    if (isSheetsConnected()) {
+      simPreviewBtn.disabled = true;
+      renderSimResult('info', ['Menguji parser di Google Apps Script...']);
+      try {
+        const res = await SheetsClient.ingestNotification(state.config.webAppUrl, state.config.token, {
+          ...input,
+          dryRun: true,
+        });
+        if (res.status === 'dry_run' && res.item) {
+          renderSimResult('success', [
+            `Cocok (Server Apps Script): ${res.item.deskripsi} — ${formatRupiah(res.item.nominal)}`,
+            `Kategori: ${res.item.kategori} • Metode: ${res.item.metode} • Tanggal: ${DateCal.formatDisplayDate(res.item.tanggal)}`,
+            `Catatan: ${res.item.catatan}`,
+          ]);
+        } else {
+          renderSimResult('info', [`Diabaikan (Server Apps Script): ${res.reason || 'Tidak cocok sebagai pembayaran.'}`]);
+        }
+      } catch (err) {
+        if (/tidak dikenali|UNKNOWN_ACTION/i.test(err?.message || '')) {
+          const localParsed = parseNotificationPreview(input);
+          if (localParsed.matched) {
+            renderSimResult('info', [
+              'Server Apps Script masih versi lama (v1.0.0) — salin & deploy New version Code.gs v1.1.0.',
+              `Simulasi lokal: ${localParsed.item.deskripsi} — ${formatRupiah(localParsed.item.nominal)} (${localParsed.item.kategori}, ${localParsed.item.metode})`,
+            ]);
+          } else {
+            renderSimResult('info', [
+              'Server Apps Script masih versi lama (v1.0.0) — salin & deploy New version Code.gs v1.1.0.',
+              `Simulasi lokal: Diabaikan (${localParsed.reason})`,
+            ]);
+          }
+        } else {
+          renderSimResult('error', [err?.message || 'Gagal menguji parser di server Apps Script.']);
+        }
+      } finally {
+        simPreviewBtn.disabled = false;
+      }
+      return;
+    }
+
+    const parsed = parseNotificationPreview(input);
+    if (parsed.matched) {
+      renderSimResult('success', [
+        `Cocok (Simulasi Lokal): ${parsed.item.deskripsi} — ${formatRupiah(parsed.item.nominal)}`,
+        `Kategori: ${parsed.item.kategori} • Metode: ${parsed.item.metode} • Tanggal: ${DateCal.formatDisplayDate(parsed.item.tanggal)}`,
+        `Catatan: ${parsed.item.catatan}`,
+      ]);
+    } else {
+      renderSimResult('info', [`Diabaikan: ${parsed.reason}`]);
+    }
+  });
+
+  simSendBtn?.addEventListener('click', async () => {
+    const input = readSimulatorInput();
+    if (!input.title && !input.text) {
+      renderSimResult('info', ['Isi judul/isi notifikasi terlebih dahulu atau klik salah satu contoh di atas.']);
+      return;
+    }
+
+    simSendBtn.disabled = true;
+    try {
+      if (isSheetsConnected()) {
+        renderSimResult('info', ['Mengirim notifikasi simulasi ke Google Sheets...']);
+        const res = await SheetsClient.ingestNotification(state.config.webAppUrl, state.config.token, {
+          ...input,
+          dryRun: false,
+        });
+        if (res.status === 'saved' && res.item) {
+          await syncFromSheets({ silent: true });
+          renderSimResult('success', [
+            `Tersimpan ke Google Sheets: ${res.item.deskripsi} — ${formatRupiah(res.item.nominal)}`,
+            `Kategori: ${res.item.kategori} • Metode: ${res.item.metode} • ID: ${res.item.id}`,
+            `Catatan: ${res.item.catatan}`,
+          ]);
+        } else if (res.status === 'duplicate') {
+          renderSimResult(
+            'info',
+            [
+              `Dilewati (duplikat dari ${res.duplicateOf || 'transaksi sebelumnya'}).`,
+              res.item ? `${res.item.deskripsi} — ${formatRupiah(res.item.nominal)}` : '',
+            ].filter(Boolean),
+          );
+        } else {
+          renderSimResult('info', [`Diabaikan: ${res.reason || 'Notifikasi tidak cocok sebagai pembayaran.'}`]);
+        }
+        return;
+      }
+
+      const parsed = parseNotificationPreview(input);
+      if (!parsed.matched) {
+        renderSimResult('info', [`Diabaikan: ${parsed.reason}`]);
+        return;
+      }
+
+      const nowMs = Date.now();
+      const targetDesc = parsed.item.deskripsi.trim().toLowerCase();
+      const dupItem = state.items.find((x) => {
+        if (x.id === parsed.item.id) return true;
+        const sameCore =
+          x.tanggal === parsed.item.tanggal &&
+          Number(x.nominal) === parsed.item.nominal &&
+          x.metode === parsed.item.metode &&
+          String(x.deskripsi || '').trim().toLowerCase() === targetDesc;
+        if (!sameCore) return false;
+        const createdMs = Date.parse(x.createdAt || '');
+        return Number.isFinite(createdMs) && Math.abs(nowMs - createdMs) <= 120_000;
+      });
+      if (dupItem) {
+        renderSimResult('info', [
+          `Dilewati (duplikat transaksi lokal ${dupItem.id}).`,
+          `${parsed.item.deskripsi} — ${formatRupiah(parsed.item.nominal)}`,
+        ]);
+        return;
+      }
+
+      const saved = await createExpense(parsed.item);
+      renderSimResult('success', [
+        `Tersimpan (Mode Lokal): ${saved.deskripsi} — ${formatRupiah(saved.nominal)}`,
+        `Kategori: ${saved.kategori} • Metode: ${saved.metode} • Tanggal: ${DateCal.formatDisplayDate(saved.tanggal)}`,
+        `Catatan: ${saved.catatan}`,
+      ]);
+    } catch (err) {
+      renderSimResult('error', [err?.message || 'Gagal memproses notifikasi simulasi.']);
+    } finally {
+      simSendBtn.disabled = false;
     }
   });
 }
@@ -2027,6 +2564,18 @@ async function init() {
   setupDialogs(syncAria);
 
   await syncFromSheets({ silent: true });
+
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState === 'visible' &&
+      isSheetsConnected() &&
+      !state.isSyncing &&
+      !document.querySelector('dialog:modal') &&
+      Date.now() - state.lastSyncedAt > 15_000
+    ) {
+      syncFromSheets({ silent: true });
+    }
+  });
 }
 
 init();

@@ -1757,6 +1757,175 @@ dialog::backdrop {
   color: var(--text-secondary);
 }
 
+#guide-dialog {
+  inline-size: min(94vw, 660px);
+}
+
+.guide-intro {
+  margin: 0 0 0.65rem;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.guide-code-box {
+  margin-block-start: 0.85rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.guide-endpoint-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.7rem 0.85rem;
+  border-block-end: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+
+.guide-endpoint-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.guide-endpoint-url {
+  font-size: 0.82rem;
+  word-break: break-all;
+  color: var(--color-brand-accent);
+}
+
+.guide-params-wrap {
+  overflow-x: auto;
+}
+
+.guide-params-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.guide-params-table th,
+.guide-params-table td {
+  padding: 0.48rem 0.85rem;
+  text-align: start;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.guide-params-table thead th {
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.guide-params-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.qris-simulator {
+  margin-block-start: 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.85rem;
+  background: var(--surface-subtle);
+  padding: 0.2rem 0.9rem;
+}
+
+.qris-simulator summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.92rem;
+  min-block-size: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--text-primary);
+}
+
+.qris-sim-body {
+  padding-block: 0.5rem 0.95rem;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.qris-sim-body .field {
+  margin-block-end: 0.75rem;
+}
+
+.qris-sim-body input,
+.qris-sim-body select,
+.qris-sim-body textarea {
+  background: var(--surface-card);
+}
+
+.qris-sim-body textarea {
+  min-block-size: 72px;
+  resize: vertical;
+}
+
+.sim-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.45rem 0 0.85rem;
+}
+
+.sim-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 0.75rem;
+}
+
+@media (min-width: 520px) {
+  .sim-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.sim-result {
+  margin-block-start: 0.85rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  font-size: 0.88rem;
+}
+
+.sim-result p {
+  margin: 0;
+}
+
+.sim-result p + p {
+  margin-block-start: 0.25rem;
+  color: var(--text-secondary);
+  font-size: 0.83rem;
+}
+
+.sim-result .sim-result-lead {
+  font-weight: 700;
+}
+
+.sim-result[data-tone="success"] {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  border-color: var(--kpi-mint-border);
+}
+
+.sim-result[data-tone="success"] p + p {
+  color: var(--color-success);
+}
+
+.sim-result[data-tone="error"] {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  border-color: transparent;
+}
+
+.sim-result[data-tone="error"] p + p {
+  color: var(--color-danger);
+}
+
 /* ==========================================================================
    Toast Notifications (Popover Manual in Top Layer)
    ========================================================================== */
