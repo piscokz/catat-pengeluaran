@@ -9,8 +9,13 @@
       const saved = localStorage.getItem('kasharian_theme_v2');
       if (saved === 'light' || saved === 'dark' || saved === 'light dark') {
         document.querySelector('meta[name="color-scheme"]').content = saved;
+        document.documentElement.dataset.theme = saved === 'light dark' ? 'system' : saved;
+      } else {
+        document.documentElement.dataset.theme = 'light';
       }
-    } catch {}
+    } catch {
+      document.documentElement.dataset.theme = 'light';
+    }
   </script>
   <meta name="theme-color" content="#fbf8fb" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#121619" media="(prefers-color-scheme: dark)">
@@ -19,10 +24,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="manifest" href="./manifest.webmanifest?v=20261212">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23d8ccff'/%3E%3Crect x='14' y='34' width='8' height='16' rx='4' fill='%23231d2e'/%3E%3Crect x='28' y='24' width='8' height='26' rx='4' fill='%23231d2e'/%3E%3Crect x='42' y='16' width='8' height='34' rx='4' fill='%231b6e56'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./styles.css?v=20261212">
+  <script type="module" src="./app.js?v=20261212"></script>
 </head>
 <body>
   <a href="#main-content" class="skip-link">Lewati ke konten utama</a>
@@ -94,14 +99,16 @@
 
       <div class="scope-controls">
         <div id="month-nav-group" class="month-nav-group">
-          <button type="button" id="btn-prev-month" class="btn-icon-sm" aria-label="Bulan sebelumnya" title="Bulan sebelumnya">
-            ‹
-          </button>
-          <label for="filter-month" class="visually-hidden">Pilih bulan</label>
-          <input type="month" id="filter-month" name="month" class="month-input">
-          <button type="button" id="btn-next-month" class="btn-icon-sm" aria-label="Bulan berikutnya" title="Bulan berikutnya">
-            ›
-          </button>
+          <div class="month-stepper">
+            <button type="button" id="btn-prev-month" class="btn-icon-sm" aria-label="Bulan sebelumnya" title="Bulan sebelumnya">
+              ‹
+            </button>
+            <label for="filter-month" class="visually-hidden">Pilih bulan</label>
+            <input type="month" id="filter-month" name="month" class="month-input">
+            <button type="button" id="btn-next-month" class="btn-icon-sm" aria-label="Bulan berikutnya" title="Bulan berikutnya">
+              ›
+            </button>
+          </div>
           <button type="button" id="btn-this-month" class="btn btn-soft btn-sm" hidden>
             Bulan Ini
           </button>

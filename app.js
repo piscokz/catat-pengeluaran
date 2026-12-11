@@ -58,43 +58,13 @@ const state = {
 };
 
 /* ==========================================================================
-   1. Conditional Polyfills (hanya dimuat jika fitur native tidak tersedia)
+   1. Synchronous Native Fallbacks (tanpa ketergantungan CDN eksternal)
    ========================================================================== */
 
-async function loadConditionalFeatures() {
-  const tasks = [];
-
-  if (typeof Temporal === 'undefined') {
-    tasks.push(
-      import('https://esm.sh/temporal-polyfill')
-        .then((mod) => {
-          if (mod?.Temporal) {
-            globalThis.Temporal = mod.Temporal;
-          }
-        })
-        .catch(() => {
-          // Offline fallback ditangani oleh DateCal
-        }),
-    );
-  }
-
+function setupNativeFallbacks() {
   if (!('commandForElement' in HTMLButtonElement.prototype)) {
-    tasks.push(
-      import('https://esm.run/invokers-polyfill').catch(() => {
-        attachManualInvokerFallback();
-      }),
-    );
+    attachManualInvokerFallback();
   }
-
-  if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
-    tasks.push(
-      import('https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js').catch(() => {
-        // Fallback kelas :popover-open ditangani saat membuat toast
-      }),
-    );
-  }
-
-  await Promise.allSettled(tasks);
   installClosedByFallback();
 }
 
@@ -551,6 +521,7 @@ function setupThemeController() {
   const applyThemeUI = (mode) => {
     const metaValue = mode === 'system' ? 'light dark' : mode;
     if (meta) meta.content = metaValue;
+    document.documentElement.dataset.theme = mode;
 
     if (themeLightMeta && themeDarkMeta) {
       if (mode === 'dark') {
@@ -3200,7 +3171,7 @@ function setupDashboardControls() {
    ========================================================================== */
 
 async function init() {
-  await loadConditionalFeatures();
+  setupNativeFallbacks();
 
   state.config = loadLocalConfig();
   setupThemeController();

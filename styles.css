@@ -212,6 +212,7 @@
 }
 
 /* Explicit dark or system dark resolution */
+:root[data-theme="dark"],
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
   --bg-page: var(--bg-page-dark);
@@ -272,6 +273,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
+  :root[data-theme="system"],
   :root:has(> head > meta[name="color-scheme"][content="light dark"]) {
     color-scheme: dark;
     --bg-page: var(--bg-page-dark);
@@ -608,6 +610,15 @@ body {
   flex: 1 1 auto;
 }
 
+.month-stepper {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 1 220px;
+  min-inline-size: 0;
+}
+
 @media (min-width: 780px) {
   .month-nav-group {
     flex: 0 0 auto;
@@ -617,12 +628,13 @@ body {
 .month-input {
   inline-size: auto !important;
   flex: 1 1 150px;
-  min-inline-size: 150px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   min-block-size: 42px !important;
   padding: 0.38rem 0.72rem !important;
   border-radius: 0.75rem !important;
   background: var(--surface-card) !important;
-  border-color: var(--border-subtle) !important;
+  border: 1px solid var(--border-subtle) !important;
   font-size: 0.9rem !important;
   font-weight: 600;
   box-shadow: var(--shadow-card);
