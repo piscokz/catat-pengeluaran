@@ -10,7 +10,7 @@ Aplikasi web statis ringan (**Rp 0 selamanya**, tanpa *build step*, tanpa server
 [ Browser Statis (GitHub Pages / Cloudflare Pages / Netlify Drop) ]
         │  HTTPS GET (ping / list) & POST (create / bulk_create / update / delete)
         ▼
-[ Google Apps Script Web App (apps-script/Code.gs v1.1.0) ] ◄── HTTPS POST (ingest_notification)
+[ Google Apps Script Web App (apps-script/Code.gs v1.2.0) ] ◄── HTTPS POST (ingest_notification)
         │                                                         [ HP Android: MacroDroid / Tasker ]
         ▼
 [ Google Spreadsheet Anda ]
@@ -21,7 +21,7 @@ Aplikasi web statis ringan (**Rp 0 selamanya**, tanpa *build step*, tanpa server
 
 - **Mode Lokal (Langsung Pakai)**: Sebelum disambungkan ke Google Sheets, aplikasi sudah berfungsi penuh menyimpan data di `localStorage` browser Anda (tersedia fitur isi data contoh & ekspor CSV).
 - **Mode Google Sheets**: Setelah URL Web App Apps Script dimasukkan di menu **Pengaturan**, seluruh tambah/edit/hapus transaksi langsung tersimpan ke Google Spreadsheet Anda, termasuk tombol migrasi data lokal ke Sheets.
-- **Auto-Catat QRIS Android (Opsi 2)**: Setiap notifikasi pembayaran QRIS yang masuk di HP Android (GoPay, OVO, DANA, ShopeePay, myBCA, Livin' by Mandiri, BRImo, SeaBank, Bank Jago, blu, wondr, dll.) otomatis dikirim ke [`apps-script/Code.gs`](apps-script/Code.gs), diparsing nominal & merchant-nya, ditebak kategorinya, dicek anti-duplikat, lalu dicatat ke sheet `Pengeluaran`.
+- **Auto-Catat QRIS Android (Opsi 2)**: Setiap notifikasi pembayaran QRIS & merchant/app keluar yang masuk di HP Android (GoPay, OVO, DANA, ShopeePay, myBCA, Livin' by Mandiri, BRImo, SeaBank, Bank Jago, blu, wondr, dll.) otomatis dikirim ke [`apps-script/Code.gs`](apps-script/Code.gs), diparsing nominal & merchant-nya, ditebak kategorinya, dicek anti-duplikat (termasuk lintas aplikasi), lalu dicatat ke sheet `Pengeluaran`.
 
 ---
 
@@ -30,7 +30,7 @@ Aplikasi web statis ringan (**Rp 0 selamanya**, tanpa *build step*, tanpa server
 - `index.html` — Antarmuka utama, formulir input pengeluaran, ringkasan KPI, tabel riwayat, dialog pengaturan, serta panduan + simulator parser notifikasi QRIS.
 - `styles.css` — Gaya adaptif tema Terang/Gelap (`light-dark()`), tabel responsif berbasis `@container` query, dan modal top-layer native.
 - `app.js` — Logika kalender lokal (`Temporal` API + fallback), validasi interaktif, sinkronisasi `aria-invalid`, manajemen tema 3-status, ekspor CSV UTF-8 BOM, simulator notifikasi QRIS, auto-sync saat kembali ke tab, dan klien HTTP Google Apps Script.
-- `apps-script/Code.gs` — Backend Google Apps Script lengkap dengan kunci konkurensi (`LockService`), validasi tipe data, perlindungan *Formula Injection*, parser notifikasi QRIS (`ingest_notification`), deduplikasi, pencatat `Log_Notifikasi`, dan pembentuk otomatis sheet `Pengeluaran` & `Ringkasan`.
+- `apps-script/Code.gs` — Backend Google Apps Script lengkap dengan kunci konkurensi (`LockService`), validasi tipe data, perlindungan *Formula Injection*, parser notifikasi QRIS (`ingest_notification`), filter pindah saldo/self-transfer, deduplikasi lintas aplikasi, pencatat `Log_Notifikasi`, dan pembentuk otomatis sheet `Pengeluaran` & `Ringkasan`.
 - `manifest.webmanifest` & `.nojekyll` — Konfigurasi PWA ringan dan dukungan deploy langsung di GitHub Pages.
 
 ---
@@ -77,7 +77,7 @@ Sheet **`Ringkasan`** otomatis dibuat dengan rumus `SUM`, `COUNTA`, `AVERAGE`, `
 
 ## Langkah 2: Auto-Catat Pembayaran QRIS dari Notifikasi Android (Opsi 2)
 
-Jika sebelumnya Anda sudah memakai `Code.gs` versi `1.0.0`, perbarui isinya dengan [`apps-script/Code.gs`](apps-script/Code.gs) terbaru (`v1.1.0`) lalu deploy **New version**. Pastikan status **Uji Koneksi** di KasHarian menampilkan `Auto-QRIS aktif`.
+Jika sebelumnya Anda sudah memakai `Code.gs` versi lama, perbarui isinya dengan [`apps-script/Code.gs`](apps-script/Code.gs) terbaru (`v1.2.0`) lalu deploy **New version**. Pastikan status **Uji Koneksi** di KasHarian menampilkan `v1.2.0 • Auto-QRIS + Anti-Duplikat Lintas App aktif`.
 
 ### Setup Menggunakan MacroDroid (Gratis & Disarankan)
 
@@ -117,15 +117,18 @@ Jika memakai aplikasi lain yang mendukung JSON escaping dengan baik, kirim `HTTP
 
 ### Pilihan `filterMode`
 
-- `qris_smart` *(default)* — Mencatat semua notifikasi yang menyebut `QRIS`, serta notifikasi pembayaran keluar ke merchant (misal GoPay yang kadang tidak menulis kata "QRIS") tanpa mencatat transfer rekening/VA.
+- `qris_smart` *(default)* — Mencatat semua pembayaran `QRIS` (termasuk ShopeePay/bank), serta pembayaran merchant/in-app seperti **GoFood via Bank Jago** (`E-Wallet`, kategori `Makan & Minum`), sambil **mengabaikan transfer/pindah saldo antar-rekening** (misalnya isi saldo Bank Jago dari ShopeePay).
 - `qris_only` — Ketat: hanya mencatat notifikasi yang eksplisit mengandung kata `QRIS` / `QR Payment`.
-- `all_expenses` — Mencatat seluruh pengeluaran keluar termasuk Transfer Bank / Virtual Account / Kartu.
+- `all_expenses` — Mencatat seluruh pengeluaran keluar termasuk Transfer Bank / Virtual Account / Kartu (tetap mengabaikan transfer ke rekening sendiri jika `SELF_TRANSFER_KEYWORDS` diatur di `Code.gs` atau Script Properties).
 
 ### Anti-Duplikat & Sheet `Log_Notifikasi`
 
-- **Deduplikasi otomatis**: Jika notifikasi berisi nomor referensi (`Ref` / `RRN` / `ID Transaksi`), transaksi memakai ID deterministik `qris-ref-...`. Notifikasi identik (tanggal, nominal, metode, dan deskripsi sama) yang dikirim ulang dalam jendela **120 detik** juga otomatis dilewati sebagai `duplicate`.
-- **Filter keamanan**: Notifikasi OTP, promo/voucher, gagal/pending, top-up/isi saldo, refund, dan uang masuk otomatis diabaikan (`ignored`).
-- **Debug via `Log_Notifikasi`**: Setiap notifikasi yang masuk ke endpoint akan tercatat di sheet `Log_Notifikasi` (otomatis dibuat maksimal 200 baris terakhir) beserta status `SAVED`, `DUPLICATE`, atau `IGNORED` dan alasannya.
+- **Deduplikasi otomatis**:
+  - Jika notifikasi berisi nomor referensi (`Ref` / `RRN` / `ID Transaksi`), transaksi memakai ID deterministik `qris-ref-...`.
+  - Notifikasi identik (tanggal, nominal, metode, dan deskripsi sama) yang dikirim ulang dalam **120 detik** dilewati sebagai `DUPLICATE`.
+  - **Anti-duplikat lintas aplikasi (60 detik)**: jika 2 aplikasi berbeda (misal **Bank Jago** dan **Gojek**) mengirim notifikasi untuk 1 transaksi GoFood dengan nominal sama dalam 60 detik, transaksi tidak dicatat 2× — melainkan digabung (`MERGED`) dan diperkaya nama restoran/kategorinya secara otomatis.
+- **Filter keamanan**: Notifikasi OTP, promo/voucher, gagal/pending, top-up/isi saldo/pindah saldo, transfer antar-rekening (di `qris_smart`), refund, dan uang masuk otomatis diabaikan (`IGNORED`).
+- **Debug via `Log_Notifikasi`**: Setiap notifikasi yang masuk ke endpoint akan tercatat di sheet `Log_Notifikasi` (otomatis dibuat maksimal 200 baris terakhir) beserta status `SAVED`, `MERGED`, `DUPLICATE`, atau `IGNORED` dan alasannya.
 - **Uji tanpa HP**: Buka modal **Panduan → Uji Parser Notifikasi QRIS (Simulator)** di website KasHarian untuk mengetes format notifikasi langsung.
 
 ---

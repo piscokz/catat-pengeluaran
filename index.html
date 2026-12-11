@@ -738,7 +738,7 @@
         </p>
 
         <ol class="guide-steps">
-          <li>Pastikan <code>Code.gs</code> terbaru (<code>v1.1.0+</code>) sudah ditempel &amp; di-deploy <strong>New version</strong> (<em>Deploy → Manage deployments → Edit</em>), lalu URL &amp; Token sudah disimpan di <strong>Pengaturan</strong>.</li>
+          <li>Pastikan <code>Code.gs</code> terbaru (<code>v1.2.0+</code>) sudah ditempel &amp; di-deploy <strong>New version</strong> (<em>Deploy → Manage deployments → Edit</em>), lalu URL &amp; Token sudah disimpan di <strong>Pengaturan</strong>.</li>
           <li>Pasang aplikasi gratis <strong>MacroDroid</strong> di Android dan aktifkan izin <strong>Akses Notifikasi</strong> (<em>Notification Access</em>).</li>
           <li>Buat Macro baru → <strong>Trigger</strong>: <em>Device Events → Notification → Notification Received → Select Application(s)</em>, lalu centang aplikasi bank &amp; e-wallet Anda.</li>
           <li>Tambahkan <strong>Action</strong>: <em>Web Interactions → HTTP Request</em> → Method <strong>POST</strong> → URL Web App Anda → isi tab <strong>Query Params</strong> berikut (otomatis <em>URL Encode</em>, aman untuk teks notifikasi panjang):</li>
@@ -805,9 +805,9 @@
             <div class="sim-presets" role="group" aria-label="Contoh notifikasi pembayaran QRIS">
               <button type="button" class="chip-btn" data-sim-preset="mybca">myBCA</button>
               <button type="button" class="chip-btn" data-sim-preset="gopay">GoPay</button>
-              <button type="button" class="chip-btn" data-sim-preset="livin">Livin'</button>
-              <button type="button" class="chip-btn" data-sim-preset="shopeepay">ShopeePay</button>
-              <button type="button" class="chip-btn" data-sim-preset="jago">Jago (EN)</button>
+              <button type="button" class="chip-btn" data-sim-preset="shopeepay">ShopeePay QRIS</button>
+              <button type="button" class="chip-btn" data-sim-preset="jago_gofood">Jago → GoFood</button>
+              <button type="button" class="chip-btn" data-sim-preset="shopeepay_transfer">ShopeePay → Jago</button>
               <button type="button" class="chip-btn" data-sim-preset="promo">Promo (Abaikan)</button>
             </div>
 

@@ -14,19 +14,25 @@
  *    ke URL Web App yang sama dengan action "ingest_notification".
  */
 
-const API_VERSION = '1.1.0';
+const API_VERSION = '1.2.0';
 const SHEET_DATA = 'Pengeluaran';
 const SHEET_SUMMARY = 'Ringkasan';
 const SHEET_NOTIF_LOG = 'Log_Notifikasi';
 
 const DEFAULT_TIMEZONE = 'Asia/Jakarta';
 const DEDUP_WINDOW_SECONDS = 120;
+const CROSS_APP_DEDUP_WINDOW_SECONDS = 60;
 const ENABLE_NOTIFICATION_LOG = true;
 const MAX_NOTIF_LOG_ROWS = 200;
 
 // Ganti token ini dengan kata sandi/PIN rahasia Anda sendiri sebelum deploy.
 // Jika Anda mengisi string kosong '' (tidak disarankan), akses dibuka tanpa token.
 const DEFAULT_TOKEN = 'GANTI_TOKEN_RAHASIA_ANDA';
+
+// (Opsional) Kata kunci nama pemilik rekening / nomor rekening / kantong sendiri
+// agar transfer antar-rekening pribadi selalu diabaikan (bisa juga diatur di
+// Script Property "SELF_TRANSFER_KEYWORDS" dipisah koma).
+const SELF_TRANSFER_KEYWORDS = [];
 
 const DATA_HEADERS = [
   'ID',
@@ -420,6 +426,7 @@ function doGet(e) {
         ok: true,
         version: API_VERSION,
         supportsNotificationIngest: true,
+        supportsCrossAppDedup: true,
         spreadsheetName: ss.getName(),
         sheetName: dataSheet.getName(),
         totalRows: Math.max(0, dataSheet.getLastRow() - 1),
@@ -626,10 +633,11 @@ function normalizePaymentApp_(app, pkg) {
     [/livin|mandiri/i, "Livin' Mandiri", false],
     [/brimo|bri\.co\.id|id\.co\.bri/i, 'BRImo', false],
     [/wondr|bni\.mobile|id\.co\.bni/i, 'wondr by BNI', false],
-    [/gopay|gojek|com\.gojek|com\.gopay/i, 'GoPay', true],
+    [/gopay|com\.gopay/i, 'GoPay', true],
+    [/gojek|com\.gojek/i, 'Gojek', true],
     [/\bovo\b|ovo\.id/i, 'OVO', true],
     [/\bdana\b|id\.dana/i, 'DANA', true],
-    [/shopeepay|com\.shopee/i, 'ShopeePay', true],
+    [/shopeepay|\bshopee\b|com\.shopee/i, 'ShopeePay', true],
     [/linkaja|com\.telkom\.mwallet/i, 'LinkAja', true],
     [/seabank|bankbkemobile|id\.co\.bankbkemobile/i, 'SeaBank', false],
     [/\bjago\b|com\.jago/i, 'Bank Jago', false],
@@ -767,12 +775,28 @@ function formatMerchantName_(raw) {
     'BRI', 'BCA', 'BNI', 'BSI', 'OVO', 'ATM', 'KRL', 'MRT', 'LRT',
     'ID', 'PT', 'CV', 'GM', 'K24', 'RS', 'JKT', 'BDG', 'SBY',
   ]);
+  const brandCase = {
+    GOFOOD: 'GoFood',
+    GRABFOOD: 'GrabFood',
+    SHOPEEFOOD: 'ShopeeFood',
+    GOJEK: 'Gojek',
+    GOPAY: 'GoPay',
+    GORIDE: 'GoRide',
+    GOCAR: 'GoCar',
+    GOSEND: 'GoSend',
+    GOMART: 'GoMart',
+    SHOPEEPAY: 'ShopeePay',
+    SEABANK: 'SeaBank',
+  };
 
   if (s === s.toUpperCase() && /[A-Z]/.test(s) && s.length > 3) {
     s = s
       .split(' ')
       .map((word) => {
         const cleanWord = word.replace(/[^A-Z0-9]/g, '');
+        if (Object.prototype.hasOwnProperty.call(brandCase, cleanWord)) {
+          return word.replace(cleanWord, brandCase[cleanWord]);
+        }
         if (acronyms.has(cleanWord)) return word;
         return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
       })
@@ -788,14 +812,14 @@ function cleanMerchantCandidate_(raw) {
 
   s = s.split(/\s*[|\n•;!]|\.\s+/)[0].trim();
   s = s.replace(
-    /\s+(?:telah\s+berhasil|sudah\s+berhasil|sukses\s+dilakukan|berhasil|sukses|selesai|telah|sudah|sebesar|senilai|nominal|dengan|menggunakan|pakai|via|melalui|pada\s+(?:tanggal|tgl|pukul|jam)|ref(?:\s*id)?|no\.?\s*ref|id\s*transaksi|sisa\s+saldo|saldo|was\s+successful|successfully|succeeded|completed|using|with|(?:rp\.?|idr)\s*[0-9])\b.*$/i,
+    /\s+(?:telah\s+berhasil|sudah\s+berhasil|sukses\s+dilakukan|berhasil|sukses|selesai|telah|sudah|sebesar|senilai|nominal|dengan|menggunakan|pakai|via|melalui|dari\s+(?:kantong|rekening|saldo|akun|dompet|gopay|jago)|from\s+(?:your\s+)?(?:pocket|account|gopay|jago)|pada\s+(?:tanggal|tgl|pukul|jam)|ref(?:\s*id)?|no\.?\s*ref|id\s*transaksi|sisa\s+saldo|saldo|was\s+successful|successfully|succeeded|completed|using|with|(?:rp\.?|idr)\s*[0-9])\b.*$/i,
     '',
   );
   s = s.replace(/[\s,.\-–—:]+$/, '').trim();
 
   if (!s || s.length < 2) return '';
   if (/^[0-9\s.,:/\-]+$/.test(s)) return '';
-  if (/^(?:qris|merchant|toko|penerima|rekening|aplikasi|saldo|tanggal|akun|dompet|pembayaran|transaksi|anda|kamu|berhasil|sukses)$/i.test(s)) {
+  if (/^(?:qris|merchant|toko|penerima|rekening|aplikasi|saldo|tanggal|akun|dompet|pembayaran|transaksi|anda|kamu|berhasil|sukses|kantong)$/i.test(s)) {
     return '';
   }
 
@@ -830,6 +854,18 @@ function extractMerchant_(title, body, appLabel, metode) {
     }
   }
 
+  for (let i = 0; i < sources.length; i += 1) {
+    const src = sources[i];
+    if (!src) continue;
+    const forRegex = /\buntuk\s+(?:pembayaran\s+|bayar\s+|transaksi\s+|pesanan\s+)?/gi;
+    let m;
+    while ((m = forRegex.exec(src)) !== null) {
+      const rest = src.slice(m.index + m[0].length);
+      const cleaned = cleanMerchantCandidate_(rest);
+      if (cleaned) return cleaned;
+    }
+  }
+
   if (metode === 'QRIS') {
     return appLabel ? `Pembayaran QRIS (${appLabel})` : 'Pembayaran QRIS';
   }
@@ -840,15 +876,15 @@ function inferCategory_(merchant, rawContext) {
   const rules = [
     [
       'Makan & Minum',
-      /\b(?:kopi|coffee|cafe|kafe|resto|restaurant|warung|warteg|bakmi|mie|bakso|soto|sate|geprek|ayam|nasi|padang|sushi|ramen|boba|tea|teh|chatime|mixue|starbucks|janji\s*jiwa|kenangan|fore|tuku|point\s*coffee|kfc|mcd|mcdonald|burger|pizza|hokben|solaria|richeese|gacoan|kuliner|makan|minum|jajan|roti|bakery|snack|kantin|food)\b/i,
+      /\b(?:gofood|go-?food|grabfood|grab-?food|shopeefood|shopee-?food|kopi|coffee|cafe|kafe|resto|restaurant|warung|warteg|bakmi|mie|bakso|soto|sate|geprek|ayam|nasi|padang|sushi|ramen|boba|tea|teh|chatime|mixue|starbucks|janji\s*jiwa|kenangan|fore|tuku|point\s*coffee|kfc|mcd|mcdonald|burger|pizza|hokben|solaria|richeese|gacoan|kuliner|makan|makanan|minum|jajan|roti|bakery|snack|kantin|food)\b/i,
     ],
     [
       'Transportasi',
-      /\b(?:goride|gocar|grab|maxim|bluebird|taksi|taxi|ojek|spbu|pertamina|shell|bp|vivo|bensin|bbm|pertamax|pertalite|parkir|parking|tol|e-?toll|etoll|krl|commuter|mrt|lrt|transjakarta|kai|kereta|busway|travel|tiket|pesawat|bandara|bengkel|tambal\s*ban|servis\s*motor|cuci\s*mobil)\b/i,
+      /\b(?:goride|go-?ride|gocar|go-?car|gosend|grabcar|grabbike|grabexpress|grab|maxim|bluebird|taksi|taxi|ojek|spbu|pertamina|shell|bp|vivo|bensin|bbm|pertamax|pertalite|parkir|parking|tol|e-?toll|etoll|krl|commuter|mrt|lrt|transjakarta|kai|kereta|busway|travel|tiket|pesawat|bandara|bengkel|tambal\s*ban|servis\s*motor|cuci\s*mobil)\b/i,
     ],
     [
       'Belanja Harian',
-      /\b(?:indomaret|alfamart|alfamidi|superindo|hypermart|transmart|lotte|ranch\s*market|farmers|familymart|lawson|circle\s*k|minimarket|supermarket|swalayan|kelontong|sembako|sayur|buah|pasar|\bshopee\b|tokopedia|lazada|blibli|belanja|[a-z0-9]+mart)\b/i,
+      /\b(?:gomart|grabmart|indomaret|alfamart|alfamidi|superindo|hypermart|transmart|lotte|ranch\s*market|farmers|familymart|lawson|circle\s*k|minimarket|supermarket|swalayan|kelontong|sembako|sayur|buah|pasar|\bshopee\b|tokopedia|lazada|blibli|belanja|[a-z0-9]+mart)\b/i,
     ],
     [
       'Tagihan & Utilitas',
@@ -881,6 +917,38 @@ function inferCategory_(merchant, rawContext) {
   }
 
   return 'Lainnya';
+}
+
+function getConfiguredSelfKeywords_(payload) {
+  const out = [];
+  if (Array.isArray(SELF_TRANSFER_KEYWORDS)) {
+    for (let i = 0; i < SELF_TRANSFER_KEYWORDS.length; i += 1) {
+      const kw = String(SELF_TRANSFER_KEYWORDS[i] || '').trim().toLowerCase();
+      if (kw.length >= 3) out.push(kw);
+    }
+  }
+
+  const propVal = PropertiesService.getScriptProperties().getProperty('SELF_TRANSFER_KEYWORDS');
+  if (propVal) {
+    String(propVal)
+      .split(',')
+      .forEach((part) => {
+        const kw = part.trim().toLowerCase();
+        if (kw.length >= 3) out.push(kw);
+      });
+  }
+
+  if (payload && payload.selfKeywords) {
+    const rawList = Array.isArray(payload.selfKeywords)
+      ? payload.selfKeywords
+      : String(payload.selfKeywords).split(',');
+    rawList.forEach((part) => {
+      const kw = String(part || '').trim().toLowerCase();
+      if (kw.length >= 3) out.push(kw);
+    });
+  }
+
+  return out;
 }
 
 function buildDeterministicRefId_(refId) {
@@ -931,16 +999,40 @@ function parsePaymentNotification_(payload) {
   }
 
   const hasQrisCue = /\b(?:qris|qr\s*payment|bayar\s*qr|scan\s*qr|qr\s*code)\b/i.test(rawContext);
-  if (/\b(?:top[\s\-]*up|isi\s+saldo|pengisian\s+saldo)\b/i.test(rawContext) && !hasQrisCue) {
-    return { matched: false, reason: 'Notifikasi top-up/isi saldo diabaikan.' };
+
+  // Abaikan top-up, isi saldo, tarik/penarikan saldo, dan pindah kantong (bukan pengeluaran)
+  if (
+    !hasQrisCue &&
+    /\b(?:top[\s\-]*up|isi\s+(?:ulang\s+)?saldo|pengisian\s+saldo|tarik\s+(?:saldo|dana)|penarikan\s+(?:saldo|dana)|pindah(?:kan)?\s+(?:saldo|dana|kantong)|move\s+(?:money|funds)|withdraw(?:al)?)\b/i.test(rawContext)
+  ) {
+    return { matched: false, reason: 'Notifikasi top-up/pindah saldo diabaikan.' };
   }
 
-  if (/\b(?:terima\s+dana|dana\s+masuk|uang\s+masuk|saldo\s+masuk|kamu\s+menerima|anda\s+menerima|menerima\s+transfer|menerima\s+pembayaran|transfer\s+masuk|uang\s+diterima|dana\s+diterima|pembayaran\s+diterima|you\s+received|credited\s+to|incoming\s+transfer|pencairan|refund|pengembalian\s+dana)\b/i.test(rawContext)) {
+  // Abaikan dana masuk / terima transfer / saldo bertambah / refund
+  if (
+    /\b(?:terima\s+dana|dana\s+masuk|uang\s+masuk|saldo\s+masuk|saldo\s+bertambah|bertambah\s+sebesar|masuk\s+ke\s+(?:kantong|rekening|dompet|saldo)|diterima\s+di\s+(?:kantong|rekening)|kamu\s+menerima|anda\s+menerima|menerima\s+transfer|menerima\s+pembayaran|transfer\s+masuk|uang\s+diterima|dana\s+diterima|pembayaran\s+diterima|you\s+received|received\s+(?:rp\.?|idr)|credited\s+to|incoming\s+transfer|money\s+in|added\s+to\s+(?:your\s+)?(?:pocket|account|balance)|transferred\s+to\s+your|deposit\s+(?:of|berhasil|sukses|successful)|pencairan|refund|pengembalian\s+dana)\b/i.test(rawContext)
+  ) {
     return { matched: false, reason: 'Notifikasi dana masuk/refund diabaikan.' };
   }
 
+  const hasTransferOrBankMoveCue =
+    /\b(?:transfer(?:\s+(?:ke|antar|dana|saldo|bank|rekening|sesama|keluar|berhasil|sukses))?|kirim\s+(?:uang|dana|saldo)|bank\s+transfer|virtual\s+account|\bva\b|bi-?fast|skn|rtgs|tarik\s+tunai|setor\s+tunai|\batm\b|auto\s*debit|kartu\s+kredit|credit\s+card)\b/i.test(rawContext);
+
+  // Abaikan transfer ke rekening/kantong sendiri di semua mode jika cocok SELF_TRANSFER_KEYWORDS
+  if (!hasQrisCue && hasTransferOrBankMoveCue) {
+    const selfKeywords = getConfiguredSelfKeywords_(payload);
+    if (selfKeywords.length > 0) {
+      const lowerCtx = rawContext.toLowerCase();
+      for (let i = 0; i < selfKeywords.length; i += 1) {
+        if (lowerCtx.indexOf(selfKeywords[i]) !== -1) {
+          return { matched: false, reason: 'Transfer ke rekening/kantong sendiri diabaikan.' };
+        }
+      }
+    }
+  }
+
   const hasStrongOutgoing =
-    /\b(?:pembayaran(?:\s+qris)?|bayar(?:\s+qris)?|membayar|transaksi\s+qris|qris\s+payment|payment\s+of|paid\s+(?:rp|idr)|saldo\s+terpotong|terdebet|terdebit|didebet)\b/i.test(rawContext);
+    /\b(?:pembayaran(?:\s+qris)?|bayar(?:\s+qris)?|membayar|transaksi\s+(?:qris|gofood|go-?food|gojek|grabfood|shopeefood)|qris\s+payment|payment\s+(?:of|to|successful)|you\s+paid|paid\s+(?:rp\.?|idr|to|at)|saldo\s+(?:[a-z0-9_]+\s+)?terpotong|terpotong|terdebet|terdebit|didebet)\b/i.test(rawContext);
   if (/\b(?:cashback|bonus\s+saldo)\b/i.test(rawContext) && !hasStrongOutgoing) {
     return { matched: false, reason: 'Notifikasi cashback/bonus diabaikan.' };
   }
@@ -959,8 +1051,8 @@ function parsePaymentNotification_(payload) {
   const hasOutgoingCue =
     hasStrongOutgoing ||
     /\b(?:pembayaran|bayar|transaksi\s+berhasil|payment\s+successful|paid|terpotong|terdebet|terdebit|didebet|purchase|belanja)\b/i.test(rawContext);
-  const hasNonQrisCue =
-    /\b(?:transfer\s+ke\s+rekening|transfer\s+antar|virtual\s+account|\bva\b|bi-?fast|skn|rtgs|tarik\s+tunai|setor\s+tunai|\batm\b|auto\s*debit|kartu\s+kredit|credit\s+card)\b/i.test(rawContext);
+  const isInAppOrderCue =
+    /\b(?:gofood|go-?food|grabfood|grab-?food|shopeefood|shopee-?food|goride|go-?ride|gocar|go-?car|gosend|gomart|gojek|grabcar|grabbike|tokopedia|lazada|blibli|tiktok\s*shop|google\s*play|app\s*store|netflix|spotify|kantong\s*jago|jago\s*pocket)\b/i.test(rawContext);
 
   let metode = 'QRIS';
   if (filterMode === 'qris_only') {
@@ -973,17 +1065,27 @@ function parsePaymentNotification_(payload) {
     }
     if (hasQrisCue) {
       metode = 'QRIS';
-    } else if (/\b(?:transfer|virtual\s+account|\bva\b|bi-?fast|skn|rtgs)\b/i.test(rawContext)) {
+    } else if (/\b(?:transfer|kirim\s+(?:uang|dana|saldo)|virtual\s+account|\bva\b|bi-?fast|skn|rtgs)\b/i.test(rawContext)) {
       metode = 'Transfer Bank';
     } else if (/\b(?:kartu\s+kredit|kartu\s+debit|credit\s+card|debit\s+card)\b/i.test(rawContext)) {
       metode = 'Kartu';
-    } else if (appInfo.isEwallet) {
+    } else if (isInAppOrderCue || appInfo.isEwallet) {
       metode = 'E-Wallet';
     }
   } else {
-    // qris_smart (default): catat QRIS eksplisit, atau pembayaran keluar dari aplikasi tanpa indikasi transfer VA/rekening
-    if (!hasQrisCue && !(hasOutgoingCue && !hasNonQrisCue)) {
-      return { matched: false, reason: 'Bukan pembayaran QRIS (terdeteksi transfer/non-QRIS atau kurang sinyal pembayaran).' };
+    // qris_smart (default): catat semua QRIS eksplisit (termasuk ShopeePay/bank),
+    // serta pembayaran merchant/in-app keluar (misal GoFood via Jago / GoPay) sambil
+    // memblokir transfer bank/pindah saldo (misal ShopeePay -> Bank Jago).
+    if (!hasQrisCue && !(hasOutgoingCue && !hasTransferOrBankMoveCue)) {
+      return {
+        matched: false,
+        reason: hasTransferOrBankMoveCue
+          ? 'Transfer/pindah saldo antar rekening diabaikan pada mode QRIS.'
+          : 'Bukan pembayaran QRIS/merchant (sinyal pembayaran kurang).',
+      };
+    }
+    if (!hasQrisCue && isInAppOrderCue) {
+      metode = 'E-Wallet';
     }
   }
 
@@ -1016,51 +1118,209 @@ function parsePaymentNotification_(payload) {
       app: appInfo.label,
       refId,
       filterMode,
-      matchedBy: hasQrisCue ? 'qris_keyword' : 'payment_cue',
+      matchedBy: hasQrisCue ? 'qris_keyword' : (isInAppOrderCue ? 'in_app_payment' : 'payment_cue'),
       rawSnippet: fullText.slice(0, 160),
     },
   };
 }
 
-function findRecentDuplicate_(sheet, item, refId, nowDate) {
-  if (refId) {
-    const existingRow = findRowById_(sheet, item.id);
-    if (existingRow !== -1) {
-      return item.id;
+function parseAutoNoteMeta_(noteText) {
+  const s = String(noteText || '').trim();
+  const m = /^Auto\s+(?:QRIS|Notif)(?:\s*[•\-]\s*([^|]+))?/i.exec(s);
+  if (!m) {
+    return { isAuto: false, apps: [] };
+  }
+  const apps = m[1]
+    ? m[1]
+        .split('+')
+        .map((part) => part.trim().toLowerCase())
+        .filter(Boolean)
+    : [];
+  return { isAuto: true, apps };
+}
+
+function getMerchantSpecificity_(desc) {
+  const s = String(desc || '').trim().toLowerCase();
+  if (!s || /^pembayaran\b/.test(s)) return 0;
+  if (/^(?:gojek|gopay|jago|bank\s*jago|shopee|shopeepay|grab|ovo|dana|tokopedia|blibli|lazada|mybca|bca\s*mobile|brimo|livin'?(?:\s*mandiri)?|seabank|blu(?:\s*by\s*bca)?|wondr(?:\s*by\s*bni)?)$/.test(s)) {
+    return 1;
+  }
+  if (/^(?:gofood|go-?food|grabfood|grab-?food|shopeefood|shopee-?food|goride|go-?ride|gocar|go-?car|gosend|gomart|gojek\s*\/\s*gofood)$/.test(s)) {
+    return 2;
+  }
+  return 3;
+}
+
+function canCrossAppMerge_(existingDesc, incomingDesc) {
+  const specA = getMerchantSpecificity_(existingDesc);
+  const specB = getMerchantSpecificity_(incomingDesc);
+  // Jika salah satu generik (misal "Gojek", "GoFood", "Pembayaran (...)"), besar kemungkinan pasangan linked payment
+  if (specA <= 2 || specB <= 2) {
+    return true;
+  }
+
+  // Jika keduanya nama merchant spesifik, hanya gabung bila berbagi kata bermakna (misal nama resto yang sama)
+  const stopWords = new Set(['pt', 'cv', 'tbk', 'id', 'indonesia', 'toko', 'warung', 'kedai', 'resto', 'cafe', 'kafe', 'the', 'dan', 'di', 'ke']);
+  const tokenize = (text) =>
+    String(text || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !stopWords.has(w));
+
+  const tokensA = new Set(tokenize(existingDesc));
+  const tokensB = tokenize(incomingDesc);
+  for (let i = 0; i < tokensB.length; i += 1) {
+    if (tokensA.has(tokensB[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function mergeAutoNotes_(existingNote, incomingApp, incomingRefId) {
+  let base = String(existingNote || '').trim();
+  let refPart = '';
+  const refIdx = base.indexOf('| Ref:');
+  if (refIdx !== -1) {
+    refPart = base.slice(refIdx).trim();
+    base = base.slice(0, refIdx).trim();
+  }
+
+  if (incomingApp) {
+    const cleanApp = String(incomingApp).trim();
+    if (cleanApp && base.toLowerCase().indexOf(cleanApp.toLowerCase()) === -1) {
+      if (base.indexOf('•') !== -1) {
+        base = `${base} + ${cleanApp}`;
+      } else if (base) {
+        base = `${base} • ${cleanApp}`;
+      } else {
+        base = `Auto Notif • ${cleanApp}`;
+      }
+    }
+  }
+
+  if (!refPart && incomingRefId) {
+    refPart = `| Ref: ${incomingRefId}`;
+  }
+
+  return sanitizeCellText_(refPart ? `${base} ${refPart}` : base, 250);
+}
+
+function findDuplicateMatch_(sheet, item, meta, nowDate) {
+  if (meta && meta.refId) {
+    const existingRowNum = findRowById_(sheet, item.id);
+    if (existingRowNum !== -1) {
+      return { type: 'ref_id', rowNum: existingRowNum, id: item.id };
     }
   }
 
   const lastRow = sheet.getLastRow();
-  if (lastRow < 2) return '';
+  if (lastRow < 2) return null;
 
   const startRow = Math.max(2, lastRow - 29);
   const rowCount = lastRow - startRow + 1;
   const rows = sheet.getRange(startRow, 1, rowCount, DATA_HEADERS.length).getValues();
   const targetDesc = String(item.deskripsi || '').trim().toLowerCase();
+  const incomingApp = String(meta && meta.app ? meta.app : '').trim().toLowerCase();
   const nowMs = nowDate.getTime();
 
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i];
+    const rowNum = startRow + i;
+    const rowId = String(row[0] || '').trim();
     const rowDate = formatDateCell_(row[1]);
-    const rowDesc = String(row[3] || '').trim().toLowerCase();
+    const rowDescRaw = String(row[3] || '').trim();
+    const rowDesc = rowDescRaw.toLowerCase();
     const rowNominal = Number(row[4]) || 0;
     const rowMethod = String(row[5] || '').trim();
+    const rowNote = String(row[6] || '').trim();
     const rowCreatedAt = String(row[7] || '').trim();
 
-    if (
-      rowDate === item.tanggal &&
-      rowNominal === item.nominal &&
-      rowMethod === item.metode &&
-      rowDesc === targetDesc
-    ) {
-      const createdMs = Date.parse(rowCreatedAt);
-      if (Number.isFinite(createdMs) && Math.abs(nowMs - createdMs) <= DEDUP_WINDOW_SECONDS * 1000) {
-        return String(row[0] || '').trim();
+    if (rowDate !== item.tanggal || rowNominal !== item.nominal) {
+      continue;
+    }
+
+    const createdMs = Date.parse(rowCreatedAt);
+    if (!Number.isFinite(createdMs)) continue;
+    const diffMs = Math.abs(nowMs - createdMs);
+
+    // 1. Duplikat identik dari aplikasi/transaksi yang sama dalam 120 detik
+    if (rowMethod === item.metode && rowDesc === targetDesc && diffMs <= DEDUP_WINDOW_SECONDS * 1000) {
+      return { type: 'same_window', rowNum, id: rowId };
+    }
+
+    // 2. Deduplikasi lintas-aplikasi (misal Bank Jago + Gojek untuk GoFood yang sama) dalam 60 detik
+    if (diffMs <= CROSS_APP_DEDUP_WINDOW_SECONDS * 1000 && incomingApp) {
+      const noteMeta = parseAutoNoteMeta_(rowNote);
+      if (
+        noteMeta.isAuto &&
+        noteMeta.apps.length > 0 &&
+        noteMeta.apps.indexOf(incomingApp) === -1 &&
+        canCrossAppMerge_(rowDescRaw, item.deskripsi)
+      ) {
+        return { type: 'cross_app', rowNum, id: rowId, existingRow: row };
       }
     }
   }
 
-  return '';
+  return null;
+}
+
+function enrichCrossAppRow_(sheet, rowNum, existingRow, incomingItem, meta, nowIso) {
+  const existingId = String(existingRow[0] || '').trim();
+  const existingDate = formatDateCell_(existingRow[1]);
+  const existingCat = String(existingRow[2] || '').trim() || 'Lainnya';
+  const existingDesc = String(existingRow[3] || '').trim();
+  const existingNominal = Number(existingRow[4]) || incomingItem.nominal;
+  const existingMethod = String(existingRow[5] || '').trim() || incomingItem.metode;
+  const existingNote = String(existingRow[6] || '').trim();
+  const existingCreatedAt = String(existingRow[7] || '').trim() || nowIso;
+
+  const nextDesc =
+    getMerchantSpecificity_(incomingItem.deskripsi) > getMerchantSpecificity_(existingDesc)
+      ? incomingItem.deskripsi
+      : existingDesc;
+  const nextCat =
+    existingCat === 'Lainnya' && incomingItem.kategori !== 'Lainnya'
+      ? incomingItem.kategori
+      : existingCat;
+  const nextMethod =
+    existingMethod !== 'QRIS' && incomingItem.metode === 'QRIS'
+      ? 'QRIS'
+      : existingMethod;
+  const nextNote = mergeAutoNotes_(existingNote, meta && meta.app, meta && meta.refId);
+
+  const changed =
+    nextDesc !== existingDesc ||
+    nextCat !== existingCat ||
+    nextMethod !== existingMethod ||
+    nextNote !== existingNote;
+
+  if (changed) {
+    sheet.getRange(rowNum, 3, 1, 5).setValues([[
+      nextCat,
+      nextDesc,
+      existingNominal,
+      nextMethod,
+      nextNote,
+    ]]);
+    sheet.getRange(rowNum, 5).setNumberFormat('"Rp"#,##0');
+    sheet.getRange(rowNum, 9).setValue(nowIso);
+    sheet.getRange(rowNum, 9).setNumberFormat('@');
+  }
+
+  return {
+    id: existingId,
+    tanggal: existingDate,
+    kategori: nextCat,
+    deskripsi: nextDesc,
+    nominal: existingNominal,
+    metode: nextMethod,
+    catatan: nextNote,
+    createdAt: existingCreatedAt,
+    updatedAt: changed ? nowIso : String(existingRow[8] || '').trim() || existingCreatedAt,
+  };
 }
 
 function appendNotificationLog_(ss, entry) {
@@ -1157,15 +1417,44 @@ function doPost(e) {
         });
       }
 
-      const dupId = findRecentDuplicate_(dataSheet, parsed.item, parsed.meta.refId, nowDate);
-      if (dupId) {
+      const dupMatch = findDuplicateMatch_(dataSheet, parsed.item, parsed.meta, nowDate);
+      if (dupMatch) {
+        if (dupMatch.type === 'cross_app') {
+          const mergedItem = enrichCrossAppRow_(
+            dataSheet,
+            dupMatch.rowNum,
+            dupMatch.existingRow,
+            parsed.item,
+            parsed.meta,
+            nowIso,
+          );
+          appendNotificationLog_(ss, {
+            app: parsed.meta.app,
+            title: cleanAutomationField_(payload.title),
+            text: cleanAutomationField_(payload.bigText || payload.text || payload.message),
+            status: 'MERGED',
+            reason: `Digabung lintas aplikasi ke ${dupMatch.id}`,
+            txId: dupMatch.id,
+            nominal: mergedItem.nominal,
+            merchant: mergedItem.deskripsi,
+          });
+          return jsonResponse_({
+            ok: true,
+            status: 'duplicate',
+            merged: true,
+            skipped: true,
+            duplicateOf: dupMatch.id,
+            item: mergedItem,
+          });
+        }
+
         appendNotificationLog_(ss, {
           app: parsed.meta.app,
           title: cleanAutomationField_(payload.title),
           text: cleanAutomationField_(payload.bigText || payload.text || payload.message),
           status: 'DUPLICATE',
-          reason: `Duplikat dari ${dupId}`,
-          txId: dupId,
+          reason: `Duplikat dari ${dupMatch.id}`,
+          txId: dupMatch.id,
           nominal: parsed.item.nominal,
           merchant: parsed.item.deskripsi,
         });
@@ -1173,7 +1462,7 @@ function doPost(e) {
           ok: true,
           status: 'duplicate',
           skipped: true,
-          duplicateOf: dupId,
+          duplicateOf: dupMatch.id,
           item: parsed.item,
         });
       }

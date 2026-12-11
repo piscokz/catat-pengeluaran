@@ -1398,20 +1398,20 @@ const SIM_PRESETS = Object.freeze({
     title: 'Pembayaran berhasil!',
     text: 'Pembayaran Rp28.000 di MIE GACOAN berhasil. Sisa saldo Rp540.000',
   },
-  livin: {
-    app: "Livin' by Mandiri",
-    title: 'Transaksi QRIS Sukses',
-    text: 'Pembayaran QRIS Rp 42.000 ke INDOMARET SUDIRMAN berhasil. No. Ref: 99887766',
-  },
   shopeepay: {
     app: 'ShopeePay',
     title: 'Pembayaran Berhasil',
     text: 'Pembayaran sebesar Rp 18.000 di MIXUE ICE CREAM via QRIS berhasil.',
   },
-  jago: {
+  jago_gofood: {
     app: 'Bank Jago',
-    title: 'QRIS Payment Successful',
-    text: 'QRIS payment of IDR 65,000.00 at Starbucks was successful.',
+    title: 'Pembayaran Berhasil',
+    text: 'Pembayaran Rp 48.000 ke GoFood dari Kantong Jago berhasil.',
+  },
+  shopeepay_transfer: {
+    app: 'ShopeePay',
+    title: 'Transaksi Berhasil',
+    text: 'Transfer ke Bank Jago sebesar Rp 50.000 berhasil.',
   },
   promo: {
     app: 'DANA',
@@ -1477,16 +1477,24 @@ function parseNotificationPreview({ app = '', title = '', text = '', filterMode 
   }
 
   const hasQrisCue = /\b(?:qris|qr\s*payment|bayar\s*qr|scan\s*qr|qr\s*code)\b/i.test(rawContext);
-  if (/\b(?:top[\s\-]*up|isi\s+saldo|pengisian\s+saldo)\b/i.test(rawContext) && !hasQrisCue) {
-    return { matched: false, reason: 'Notifikasi top-up/isi saldo diabaikan.' };
+  if (
+    !hasQrisCue &&
+    /\b(?:top[\s\-]*up|isi\s+(?:ulang\s+)?saldo|pengisian\s+saldo|tarik\s+(?:saldo|dana)|penarikan\s+(?:saldo|dana)|pindah(?:kan)?\s+(?:saldo|dana|kantong)|move\s+(?:money|funds)|withdraw(?:al)?)\b/i.test(rawContext)
+  ) {
+    return { matched: false, reason: 'Notifikasi top-up/pindah saldo diabaikan.' };
   }
 
-  if (/\b(?:terima\s+dana|dana\s+masuk|uang\s+masuk|saldo\s+masuk|kamu\s+menerima|anda\s+menerima|menerima\s+transfer|menerima\s+pembayaran|transfer\s+masuk|uang\s+diterima|dana\s+diterima|pembayaran\s+diterima|you\s+received|credited\s+to|incoming\s+transfer|pencairan|refund|pengembalian\s+dana)\b/i.test(rawContext)) {
+  if (
+    /\b(?:terima\s+dana|dana\s+masuk|uang\s+masuk|saldo\s+masuk|saldo\s+bertambah|bertambah\s+sebesar|masuk\s+ke\s+(?:kantong|rekening|dompet|saldo)|diterima\s+di\s+(?:kantong|rekening)|kamu\s+menerima|anda\s+menerima|menerima\s+transfer|menerima\s+pembayaran|transfer\s+masuk|uang\s+diterima|dana\s+diterima|pembayaran\s+diterima|you\s+received|received\s+(?:rp\.?|idr)|credited\s+to|incoming\s+transfer|money\s+in|added\s+to\s+(?:your\s+)?(?:pocket|account|balance)|transferred\s+to\s+your|deposit\s+(?:of|berhasil|sukses|successful)|pencairan|refund|pengembalian\s+dana)\b/i.test(rawContext)
+  ) {
     return { matched: false, reason: 'Notifikasi dana masuk/refund diabaikan.' };
   }
 
+  const hasTransferOrBankMoveCue =
+    /\b(?:transfer(?:\s+(?:ke|antar|dana|saldo|bank|rekening|sesama|keluar|berhasil|sukses))?|kirim\s+(?:uang|dana|saldo)|bank\s+transfer|virtual\s+account|\bva\b|bi-?fast|skn|rtgs|tarik\s+tunai|setor\s+tunai|\batm\b|auto\s*debit|kartu\s+kredit|credit\s+card)\b/i.test(rawContext);
+
   const hasStrongOutgoing =
-    /\b(?:pembayaran(?:\s+qris)?|bayar(?:\s+qris)?|membayar|transaksi\s+qris|qris\s+payment|payment\s+of|paid\s+(?:rp|idr)|saldo\s+terpotong|terdebet|terdebit|didebet)\b/i.test(rawContext);
+    /\b(?:pembayaran(?:\s+qris)?|bayar(?:\s+qris)?|membayar|transaksi\s+(?:qris|gofood|go-?food|gojek|grabfood|shopeefood)|qris\s+payment|payment\s+(?:of|to|successful)|you\s+paid|paid\s+(?:rp\.?|idr|to|at)|saldo\s+(?:[a-z0-9_]+\s+)?terpotong|terpotong|terdebet|terdebit|didebet)\b/i.test(rawContext);
   if (/\b(?:cashback|bonus\s+saldo)\b/i.test(rawContext) && !hasStrongOutgoing) {
     return { matched: false, reason: 'Notifikasi cashback/bonus diabaikan.' };
   }
@@ -1526,8 +1534,8 @@ function parseNotificationPreview({ app = '', title = '', text = '', filterMode 
   const hasOutgoingCue =
     hasStrongOutgoing ||
     /\b(?:pembayaran|bayar|transaksi\s+berhasil|payment\s+successful|paid|terpotong|terdebet|terdebit|didebet|purchase|belanja)\b/i.test(rawContext);
-  const hasNonQrisCue =
-    /\b(?:transfer\s+ke\s+rekening|transfer\s+antar|virtual\s+account|\bva\b|bi-?fast|skn|rtgs|tarik\s+tunai|setor\s+tunai|\batm\b|auto\s*debit|kartu\s+kredit|credit\s+card)\b/i.test(rawContext);
+  const isInAppOrderCue =
+    /\b(?:gofood|go-?food|grabfood|grab-?food|shopeefood|shopee-?food|goride|go-?ride|gocar|go-?car|gosend|gomart|gojek|grabcar|grabbike|tokopedia|lazada|blibli|tiktok\s*shop|google\s*play|app\s*store|netflix|spotify|kantong\s*jago|jago\s*pocket)\b/i.test(rawContext);
 
   const mode = String(filterMode || 'qris_smart').trim().toLowerCase();
   let metode = 'QRIS';
@@ -1540,12 +1548,22 @@ function parseNotificationPreview({ app = '', title = '', text = '', filterMode 
       return { matched: false, reason: 'Bukan notifikasi pengeluaran yang terverifikasi.' };
     }
     if (!hasQrisCue) {
-      if (/\b(?:transfer|virtual\s+account|\bva\b|bi-?fast|skn|rtgs)\b/i.test(rawContext)) metode = 'Transfer Bank';
+      if (/\b(?:transfer|kirim\s+(?:uang|dana|saldo)|virtual\s+account|\bva\b|bi-?fast|skn|rtgs)\b/i.test(rawContext)) metode = 'Transfer Bank';
       else if (/\b(?:kartu\s+kredit|kartu\s+debit|credit\s+card|debit\s+card)\b/i.test(rawContext)) metode = 'Kartu';
-      else if (/gopay|ovo|dana|shopeepay|linkaja|astrapay|i\.?saku|sakuku/i.test(cleanApp)) metode = 'E-Wallet';
+      else if (isInAppOrderCue || /gopay|ovo|dana|shopeepay|linkaja|astrapay|i\.?saku|sakuku/i.test(cleanApp)) metode = 'E-Wallet';
     }
-  } else if (!hasQrisCue && !(hasOutgoingCue && !hasNonQrisCue)) {
-    return { matched: false, reason: 'Bukan pembayaran QRIS (terdeteksi transfer/non-QRIS atau kurang sinyal pembayaran).' };
+  } else {
+    if (!hasQrisCue && !(hasOutgoingCue && !hasTransferOrBankMoveCue)) {
+      return {
+        matched: false,
+        reason: hasTransferOrBankMoveCue
+          ? 'Transfer/pindah saldo antar rekening diabaikan pada mode QRIS.'
+          : 'Bukan pembayaran QRIS/merchant (sinyal pembayaran kurang).',
+      };
+    }
+    if (!hasQrisCue && isInAppOrderCue) {
+      metode = 'E-Wallet';
+    }
   }
 
   const acronyms = new Set([
@@ -1553,21 +1571,39 @@ function parseNotificationPreview({ app = '', title = '', text = '', filterMode 
     'BRI', 'BCA', 'BNI', 'BSI', 'OVO', 'ATM', 'KRL', 'MRT', 'LRT',
     'ID', 'PT', 'CV', 'GM', 'K24', 'RS', 'JKT', 'BDG', 'SBY',
   ]);
+  const brandCase = {
+    GOFOOD: 'GoFood',
+    GRABFOOD: 'GrabFood',
+    SHOPEEFOOD: 'ShopeeFood',
+    GOJEK: 'Gojek',
+    GOPAY: 'GoPay',
+    GORIDE: 'GoRide',
+    GOCAR: 'GoCar',
+    GOSEND: 'GoSend',
+    GOMART: 'GoMart',
+    SHOPEEPAY: 'ShopeePay',
+    SEABANK: 'SeaBank',
+  };
   const cleanCandidate = (raw) => {
     let s = String(raw || '').trim().split(/\s*[|\n•;!]|\.\s+/)[0].trim();
     s = s.replace(
-      /\s+(?:telah\s+berhasil|sudah\s+berhasil|sukses\s+dilakukan|berhasil|sukses|selesai|telah|sudah|sebesar|senilai|nominal|dengan|menggunakan|pakai|via|melalui|pada\s+(?:tanggal|tgl|pukul|jam)|ref(?:\s*id)?|no\.?\s*ref|id\s*transaksi|sisa\s+saldo|saldo|was\s+successful|successfully|succeeded|completed|using|with|(?:rp\.?|idr)\s*[0-9])\b.*$/i,
+      /\s+(?:telah\s+berhasil|sudah\s+berhasil|sukses\s+dilakukan|berhasil|sukses|selesai|telah|sudah|sebesar|senilai|nominal|dengan|menggunakan|pakai|via|melalui|dari\s+(?:kantong|rekening|saldo|akun|dompet|gopay|jago)|from\s+(?:your\s+)?(?:pocket|account|gopay|jago)|pada\s+(?:tanggal|tgl|pukul|jam)|ref(?:\s*id)?|no\.?\s*ref|id\s*transaksi|sisa\s+saldo|saldo|was\s+successful|successfully|succeeded|completed|using|with|(?:rp\.?|idr)\s*[0-9])\b.*$/i,
       '',
     );
     s = s.replace(/[\s,.\-–—:]+$/, '').replace(/^[\s:;\-–—•|,."']+|[\s:;\-–—•|,."']+$/g, '').trim();
     if (!s || s.length < 2 || /^[0-9\s.,:/\-]+$/.test(s)) return '';
-    if (/^(?:qris|merchant|toko|penerima|rekening|aplikasi|saldo|tanggal|akun|dompet|pembayaran|transaksi|anda|kamu|berhasil|sukses)$/i.test(s)) {
+    if (/^(?:qris|merchant|toko|penerima|rekening|aplikasi|saldo|tanggal|akun|dompet|pembayaran|transaksi|anda|kamu|berhasil|sukses|kantong)$/i.test(s)) {
       return '';
     }
     if (s === s.toUpperCase() && /[A-Z]/.test(s) && s.length > 3) {
       s = s
         .split(/\s+/)
-        .map((w) => (acronyms.has(w.replace(/[^A-Z0-9]/g, '')) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
+        .map((w) => {
+          const cleanWord = w.replace(/[^A-Z0-9]/g, '');
+          if (Object.hasOwn(brandCase, cleanWord)) return w.replace(cleanWord, brandCase[cleanWord]);
+          if (acronyms.has(cleanWord)) return w;
+          return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+        })
         .join(' ');
     }
     return s.slice(0, 120);
@@ -1601,15 +1637,28 @@ function parseNotificationPreview({ app = '', title = '', text = '', filterMode 
     }
   }
   if (!merchant) {
+    for (const src of [cleanBody, cleanTitle]) {
+      if (!src) continue;
+      for (const m of src.matchAll(/\buntuk\s+(?:pembayaran\s+|bayar\s+|transaksi\s+|pesanan\s+)?/gi)) {
+        const cleaned = cleanCandidate(src.slice(m.index + m[0].length));
+        if (cleaned) {
+          merchant = cleaned;
+          break;
+        }
+      }
+      if (merchant) break;
+    }
+  }
+  if (!merchant) {
     merchant = metode === 'QRIS'
       ? (cleanApp ? `Pembayaran QRIS (${cleanApp})` : 'Pembayaran QRIS')
       : (cleanApp ? `Pembayaran (${cleanApp})` : 'Pembayaran Otomatis');
   }
 
   const catRules = [
-    ['Makan & Minum', /\b(?:kopi|coffee|cafe|kafe|resto|restaurant|warung|warteg|bakmi|mie|bakso|soto|sate|geprek|ayam|nasi|padang|sushi|ramen|boba|tea|teh|chatime|mixue|starbucks|janji\s*jiwa|kenangan|fore|tuku|point\s*coffee|kfc|mcd|mcdonald|burger|pizza|hokben|solaria|richeese|gacoan|kuliner|makan|minum|jajan|roti|bakery|snack|kantin|food)\b/i],
-    ['Transportasi', /\b(?:goride|gocar|grab|maxim|bluebird|taksi|taxi|ojek|spbu|pertamina|shell|bp|vivo|bensin|bbm|pertamax|pertalite|parkir|parking|tol|e-?toll|etoll|krl|commuter|mrt|lrt|transjakarta|kai|kereta|busway|travel|tiket|pesawat|bandara|bengkel|tambal\s*ban|servis\s*motor|cuci\s*mobil)\b/i],
-    ['Belanja Harian', /\b(?:indomaret|alfamart|alfamidi|superindo|hypermart|transmart|lotte|ranch\s*market|farmers|familymart|lawson|circle\s*k|minimarket|supermarket|swalayan|kelontong|sembako|sayur|buah|pasar|\bshopee\b|tokopedia|lazada|blibli|belanja|[a-z0-9]+mart)\b/i],
+    ['Makan & Minum', /\b(?:gofood|go-?food|grabfood|grab-?food|shopeefood|shopee-?food|kopi|coffee|cafe|kafe|resto|restaurant|warung|warteg|bakmi|mie|bakso|soto|sate|geprek|ayam|nasi|padang|sushi|ramen|boba|tea|teh|chatime|mixue|starbucks|janji\s*jiwa|kenangan|fore|tuku|point\s*coffee|kfc|mcd|mcdonald|burger|pizza|hokben|solaria|richeese|gacoan|kuliner|makan|makanan|minum|jajan|roti|bakery|snack|kantin|food)\b/i],
+    ['Transportasi', /\b(?:goride|go-?ride|gocar|go-?car|gosend|grabcar|grabbike|grabexpress|grab|maxim|bluebird|taksi|taxi|ojek|spbu|pertamina|shell|bp|vivo|bensin|bbm|pertamax|pertalite|parkir|parking|tol|e-?toll|etoll|krl|commuter|mrt|lrt|transjakarta|kai|kereta|busway|travel|tiket|pesawat|bandara|bengkel|tambal\s*ban|servis\s*motor|cuci\s*mobil)\b/i],
+    ['Belanja Harian', /\b(?:gomart|grabmart|indomaret|alfamart|alfamidi|superindo|hypermart|transmart|lotte|ranch\s*market|farmers|familymart|lawson|circle\s*k|minimarket|supermarket|swalayan|kelontong|sembako|sayur|buah|pasar|\bshopee\b|tokopedia|lazada|blibli|belanja|[a-z0-9]+mart)\b/i],
     ['Tagihan & Utilitas', /\b(?:pln|listrik|token|pdam|air|bpjs|telkom|indihome|biznet|myrepublic|wifi|internet|pulsa|paket\s*data|telkomsel|indosat|\bxl\b|axis|smartfren|tagihan|iuran|pajak|pbb|asuransi)\b/i],
     ['Kesehatan', /\b(?:apotek|apotik|kimia\s*farma|k24|century|guardian|watsons|klinik|puskesmas|rumah\s*sakit|\brs\b|rsud|dokter|gigi|halodoc|alodokter|obat|vitamin|prodia|kesehatan)\b/i],
     ['Hiburan', /\b(?:xxi|cgv|cinepolis|bioskop|cinema|nonton|tiket\.com|traveloka|netflix|spotify|youtube|disney|vidio|game|steam|playstation|valorant|mobile\s*legends|karaoke|billiard|wisata|wahana|rekreasi|konser)\b/i],
@@ -1649,7 +1698,7 @@ function parseNotificationPreview({ app = '', title = '', text = '', filterMode 
       app: cleanApp,
       refId,
       filterMode: mode,
-      matchedBy: hasQrisCue ? 'qris_keyword' : 'payment_cue',
+      matchedBy: hasQrisCue ? 'qris_keyword' : (isInAppOrderCue ? 'in_app_payment' : 'payment_cue'),
     },
   };
 }
@@ -1825,9 +1874,12 @@ function setupDialogs(syncAria) {
     try {
       const info = await SheetsClient.ping(url, token);
       const versionTag = info.version ? `v${info.version}` : 'v1.0.0';
-      const qrisNote = info.supportsNotificationIngest
-        ? 'Auto-QRIS aktif.'
-        : 'Auto-QRIS belum aktif (perbarui & deploy New version Code.gs v1.1.0).';
+      let qrisNote = 'Auto-QRIS belum aktif (perbarui & deploy New version Code.gs v1.2.0).';
+      if (info.supportsNotificationIngest) {
+        qrisNote = info.supportsCrossAppDedup
+          ? 'Auto-QRIS + Anti-Duplikat Lintas App aktif.'
+          : 'Auto-QRIS aktif (tersedia update v1.2.0 untuk anti-duplikat lintas app & GoFood).';
+      }
       setDialogStatus(
         statusEl,
         'success',
@@ -2088,12 +2140,12 @@ function setupDialogs(syncAria) {
           const localParsed = parseNotificationPreview(input);
           if (localParsed.matched) {
             renderSimResult('info', [
-              'Server Apps Script masih versi lama (v1.0.0) — salin & deploy New version Code.gs v1.1.0.',
+              'Server Apps Script masih versi lama (v1.0.0) — salin & deploy New version Code.gs v1.2.0.',
               `Simulasi lokal: ${localParsed.item.deskripsi} — ${formatRupiah(localParsed.item.nominal)} (${localParsed.item.kategori}, ${localParsed.item.metode})`,
             ]);
           } else {
             renderSimResult('info', [
-              'Server Apps Script masih versi lama (v1.0.0) — salin & deploy New version Code.gs v1.1.0.',
+              'Server Apps Script masih versi lama (v1.0.0) — salin & deploy New version Code.gs v1.2.0.',
               `Simulasi lokal: Diabaikan (${localParsed.reason})`,
             ]);
           }
@@ -2138,6 +2190,13 @@ function setupDialogs(syncAria) {
           renderSimResult('success', [
             `Tersimpan ke Google Sheets: ${res.item.deskripsi} — ${formatRupiah(res.item.nominal)}`,
             `Kategori: ${res.item.kategori} • Metode: ${res.item.metode} • ID: ${res.item.id}`,
+            `Catatan: ${res.item.catatan}`,
+          ]);
+        } else if (res.status === 'duplicate' && res.merged && res.item) {
+          await syncFromSheets({ silent: true });
+          renderSimResult('success', [
+            `Digabung lintas aplikasi ke ${res.duplicateOf}: ${res.item.deskripsi} — ${formatRupiah(res.item.nominal)}`,
+            `Kategori: ${res.item.kategori} • Metode: ${res.item.metode}`,
             `Catatan: ${res.item.catatan}`,
           ]);
         } else if (res.status === 'duplicate') {
